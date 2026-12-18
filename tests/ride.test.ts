@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ground, HALF_WIDTH, ICE_HALF_WIDTH, ICE_LENGTH, levelLength, METRES, MIN_POWER, Ride, type TrackItem } from '../src/ride';
+import { ground, HALF_WIDTH, ICE_HALF_WIDTH, ICE_LENGTH, levelLength, METRES, MIN_POWER, RAMP_HALF_WIDTH, RAMP_LENGTH, Ride, type TrackItem } from '../src/ride';
 
 // Small controlled courses exercise collision timing independently of the level layouts.
 function course(items: Array<[TrackItem['kind'], number, number]>, upgrades: number[] = [], double = false) {
@@ -14,18 +14,73 @@ function coast(rider: Ride, hz = 60, flip = 0) {
   return rider;
 }
 
-// Use the visible coin trail and normal controls, including steering inertia.
+// Read only nearby landmarks. Stay on an ice strip until its far edge,
+// prioritise the next jump or power-up and use single coins between bends.
 function follow(r: Ride, flip = 1) {
-  const line = r.items.filter(i => i.kind === 'coin' && i.y === undefined);
-  let target = 0;
   r.launch(1, 0);
   if (r.rockets) r.rocket();
   for (let frame = 0; frame < 3000 && r.phase === 'run'; frame++) {
-    while (target < line.length - 1 && line[target].s < r.s + 5) target++;
-    r.step(1 / 30, .56 * (line[target].x - r.x) - .026 * r.vx, flip);
+    const ahead = r.s + Math.min(45, 10 + r.speed * 1.1);
+    const ice = r.ice.find(i => i.s + ICE_LENGTH / 2 >= r.s && i.s - ICE_LENGTH / 2 <= ahead);
+    const near = (i: TrackItem) => !i.taken && i.s >= r.s && i.s <= ahead;
+    const feature = r.items.find(i => near(i) &&
+      (i.kind === 'ramp' || i.kind === 'boost' || i.kind === 'magnet' || i.kind === 'chest'));
+    const target = ice && (!feature || ice.s - ICE_LENGTH / 2 < feature.s)
+      ? ice : feature ?? r.items.find(i => near(i) && i.kind === 'coin');
+    const steer = target ? .56 * (target.x - r.x) - .026 * r.vx : 0;
+    r.step(1 / 30, steer, flip);
   }
   return r;
 }
+
+describe('opening valley', () => {
+  it('leaves the launch clear and limits the first 450 m to two optional lines', () => {
+    const r = new Ride(1);
+    const opening = r.items.filter(i => i.s * METRES <= 450);
+    const coins = opening.filter(i => i.kind === 'coin');
+    const ramps = opening.filter(i => i.kind === 'ramp');
+    const strips = r.ice.filter(i => (i.s - ICE_LENGTH / 2) * METRES <= 450);
+    expect(opening.length).toBe(coins.length + ramps.length);
+    expect(coins.length).toBeGreaterThan(0);
+    expect(coins.length).toBeLessThanOrEqual(3);
+    for (const coin of coins) {
+      expect(coin.s * METRES).toBeGreaterThan(150);
+      expect(Math.abs(coin.x)).toBeGreaterThan(1.3);
+      expect(coin.y).toBeUndefined();
+    }
+    expect(ramps).toHaveLength(1);
+    expect((ramps[0].s - RAMP_LENGTH) * METRES).toBeGreaterThan(150);
+    expect(Math.abs(ramps[0].x)).toBeGreaterThan(RAMP_HALF_WIDTH);
+    expect(strips).toHaveLength(1);
+    expect((strips[0].s - ICE_LENGTH / 2) * METRES).toBeGreaterThan(150);
+    expect(Math.abs(strips[0].x)).toBeGreaterThan(ICE_HALF_WIDTH);
+    expect(Math.sign(strips[0].x)).toBe(-Math.sign(ramps[0].x));
+    expect(r.items.some(item => item.kind === 'magnet')).toBe(false);
+    expect(new Ride(2).items.some(item => item.kind === 'magnet')).toBe(true);
+  });
+
+  it('descends and returns smoothly without a cliff or a forced jump', () => {
+    const heights = Array.from({ length: 64 }, (_, s) => ground(s, 1));
+    expect(Math.min(...heights)).toBeLessThan(-.9);
+    expect(heights[60] - Math.min(...heights)).toBeGreaterThan(.8);
+    for (let s = 1; s < heights.length; s++) {
+      expect(Math.abs(heights[s] - heights[s - 1])).toBeLessThan(.14);
+    }
+  });
+
+  it('makes an intentional first-turn coin reachable on starter gear', () => {
+    const straight = new Ride();
+    straight.launch(1, 0);
+    coast(straight);
+    expect(Math.abs(straight.distance - 210)).toBeLessThan(15);
+    expect(straight.coins).toBe(0);
+    expect(straight.gems).toBe(0);
+    const side = follow(new Ride(), 0);
+    expect(side.phase).toBe('stop');
+    expect(side.coins).toBe(1);
+    expect(side.distance).toBeGreaterThan(straight.distance);
+  });
+});
 
 describe('slingshot and board', () => {
   it('rejects misfires and spends a launch only once', () => {
@@ -71,8 +126,7 @@ describe('slingshot and board', () => {
       expect(r.distance).toBe(Math.floor(r.s * METRES));
       expect(Math.abs(r.distance - 430)).toBeLessThan(12);
       expect(Math.abs(r.time - 15)).toBeLessThan(.6);
-      expect(r.coins).toBeGreaterThan(0);
-      expect(r.tricks).toBe(0);
+      expect([r.coins, r.gems, r.chests, r.tricks, r.airtime]).toEqual([0, 0, 0, 0, 0]);
       const events = r.drainEvents();
       expect(events[events.length - 1].kind).toBe('stop');
       r.step(.1, 1, 1);
@@ -172,7 +226,7 @@ describe('air control and pickups', () => {
   });
 
   it('makes an ice strip useful only when riding on it', () => {
-    const a = course([]), b = course([]);
+    const a = course([], [5, 6]), b = course([], [5, 6]);
     const ice = a.ice[0];
     a.x = ice.x;
     b.x = ice.x - ICE_HALF_WIDTH - .1;
@@ -280,6 +334,7 @@ describe('course progression', () => {
     coast(straight);
     const route = follow(new Ride(1, u), 0);
     const stunts = follow(new Ride(1, u), 1);
+    expect(route.airtime).toBeGreaterThan(0);
     expect(route.tricks).toBe(0);
     expect(stunts.tricks).toBeGreaterThan(0);
     expect(route.distance).toBeGreaterThan(straight.distance);
@@ -308,11 +363,15 @@ describe('course progression', () => {
     }
   });
 
-  it('leaves a viable coin trail on every map within the world budget', () => {
+  it('leaves a navigable line with sparse pickups on every map within the world budget', () => {
     for (let level = 1; level <= 100; level++) {
       const r = new Ride(level, [20, 20, 4, 1]);
       const retry = new Ride(level);
       expect(r.items).toEqual(retry.items);
+      const coins = r.items.filter(i => i.kind === 'coin');
+      expect(coins.length).toBeLessThan(r.length / 32);
+      expect(coins.filter(i => i.s * METRES <= 450).length).toBeLessThanOrEqual(3);
+      expect(coins.every((i, j) => !j || (i.s - coins[j - 1].s) * METRES >= 32)).toBe(true);
       expect(r.ice).toEqual(retry.ice);
       expect(r.length).toBe(levelLength(level));
       expect(r.length).toBeGreaterThanOrEqual(820);

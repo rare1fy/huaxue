@@ -2,7 +2,7 @@ import { animalReady } from './animals'
 import { Game, HEROES, HERO_IDS } from './game'
 import { bootPicture, type BootState } from './boot'
 import { Meta } from './meta'
-import { Ride, ground, levelLength, METRES } from './ride'
+import { Ride, HALF_WIDTH, levelLength, METRES, RAMP_LENGTH } from './ride'
 import { gearLevel, upgradePrice } from './progression'
 import { SLED_NAMES } from './sled'
 import logo from './assets/logo.webp'
@@ -21,10 +21,12 @@ function example(item:Card) {
   g.preview=true
   g.meta = new Meta(undefined,monday)
   g.d = g.meta.data
+  Object.assign(g.d,{coins:300,gems:30,doubles:1})
   g.home()
   g.t = 2.46
   item.setup(g)
   g.panelAge = g.age = 2
+  if(g.mode==='run')g.age=g.ride.time
   if(g.mode==='outcome')g.age=g.ride.phase==='finish'?1.17:.46
   // The gallery renders a single frame. Sample messages after they have faded in.
   if(g.toastUntil>g.t)g.toastUntil-=.34
@@ -44,7 +46,15 @@ function tap(g:Game,id:string) {
   if (next && next!=='back') g.show(next)
 }
 
-function run(g:Game,s=16,level=1) {
+// Run the actual physics on the example's private Ride. The map determines
+// which pickups are in reach, and only those contacts affect its counters.
+function glide(r:Ride,s=Infinity,x=0) {
+  for(let frame=0;frame<6000&&r.phase==='run'&&r.s<s;frame++){
+    r.step(1/60,.56*(x-r.x)-.026*r.vx)
+  }
+}
+
+function run(g:Game,s=16,level=1,power=1) {
   g.d.level=Math.max(level,g.d.level)
   g.ride = new Ride(level,g.d.upgrades,g.double)
   g.previous=g.target
@@ -54,36 +64,60 @@ function run(g:Game,s=16,level=1) {
   g.double=false
   g.setMode('run')
   const r = g.ride
-  r.launch(1,0)
-  r.s=s
-  r.time=s/r.launchSpeed
-  r.coins=Math.floor(s/4)
-  r.h=ground(s,level)
-  for (const item of r.items) {
-    if (item.s<s && item.kind!=='ramp' && item.kind!=='tree' && item.kind!=='rock') item.taken=true
+  r.launch(power,0)
+  glide(r,s)
+  return r
+}
+
+function jump(g:Game,level:number,shot:'ramp'|'air'|'flip'|'land') {
+  g.d.upgrades=[12,12,0,0]
+  const r=run(g,0,level)
+  const ramp=r.items.find(i=>i.kind==='ramp')!
+  glide(r,ramp.s-(shot==='ramp'?RAMP_LENGTH*.4:0),ramp.x)
+  if(shot==='air'){
+    r.step(.22)
+    r.step(.22)
+  }else if(shot==='flip')r.step(.22,0,1)
+  else if(shot==='land'){
+    while(r.airborne&&r.phase==='run')r.step(1/60)
+    g.impulse.land=g.t-.1
+    g.pop('腾空 '+r.airtime.toFixed(1)+' 秒')
   }
 }
 
-function end(g:Game,phase:'crash'|'stop'|'finish',mode:'outcome'|'rescue'|'result') {
-  const obstacle=g.ride.items.find(i=>i.kind==='rock'||i.kind==='tree')!
-  const impact=obstacle.s-(obstacle.kind==='rock'?1.35:.95)
-  const s=phase==='crash'?impact:phase==='stop'?137:g.ride.length
-  run(g,s)
-  const r=g.ride
-  r.phase=phase
-  r.speed=0
-  if (phase==='crash') r.x=obstacle.x
-  else {
-    r.airtime=2.8
-    r.tricks=2
-    r.gems=2
-    r.chests=phase==='finish'?1:0
-  }
+function finalStretch(g:Game,shot:'chest'|'gate'|'finish') {
+  g.d.upgrades=[30,30,0,4]
+  const r=run(g,0)
+  const coin=r.items.find(i=>i.kind==='coin'&&i.y===undefined)!
+  const chest=r.items.find(i=>i.kind==='chest')!
+  r.rocket()
+  // Follow the first shoulder, skirt the obstacles and turn in for the chest.
+  glide(r,coin.s+2,coin.x)
+  glide(r,chest.s-43,Math.sign(coin.x)*(HALF_WIDTH-1.3))
+  glide(r,shot==='chest'?chest.s+2:shot==='gate'?r.length-22:r.length,chest.x)
+  if(shot==='chest')g.pop('雪箱  +'+r.chests)
+}
+
+function end(g:Game,phase:'crash'|'stop'|'finish',mode:'outcome'|'rescue'|'result',power=1) {
+  if(phase==='crash'){
+    g.d.upgrades=[20,20,0,0]
+    const r=run(g,0)
+    const obstacle=r.items.find(i=>i.kind==='rock'||i.kind==='tree')!
+    glide(r,obstacle.s,obstacle.x)
+  }else if(phase==='stop')run(g,Infinity,1,power)
+  else finalStretch(g,'finish')
   g.setMode(mode)
   if (mode==='result') {
-    g.newRecord=r.distance>g.previous
+    g.newRecord=g.ride.distance>g.previous
     g.meta.record(g.summary())
   }
+}
+
+function straightRecord(rank:number) {
+  const r=new Ride(1,[rank,rank])
+  r.launch(1,0)
+  glide(r)
+  return r.distance
 }
 
 function equip(g:Game,ranks:number[],sled=0,coins=3680) {
@@ -109,8 +143,34 @@ function catalogue() {
     tap(g,key)
   }
 
+  // All the blue-line shots share two real, reproducible first-course runs.
+  const first=straightRecord(0),improved=straightRecord(2)
+  const retry=(g:Game,best=first,last=first)=>{
+    g.d.upgrades=[2,2,0,0]
+    g.d.best[1]=best
+    g.d.lastDistance[1]=last
+  }
+  const approach=(g:Game)=>{
+    retry(g)
+    run(g,first/METRES-10)
+  }
+  const pass=(g:Game)=>{
+    retry(g)
+    const r=run(g,first/METRES)
+    r.step(.24)
+    g.passedAt=g.t-.24
+  }
+  const improve=(g:Game)=>{
+    retry(g)
+    end(g,'stop','result')
+  }
+  const fallShort=(g:Game)=>{
+    retry(g,improved,improved)
+    end(g,'stop','result',.984)
+  }
+
   group='大厅与出发'
-  add('初次抵达')
+  add('初次抵达',g=>{g.d.coins=g.d.gems=g.d.doubles=0})
   add('老玩家回到雪湾',g=>{
     Object.assign(g.d,{level:7,coins:3680,gems:540,runs:13,tickets:6,hero:1,heroes:[0,1],reminders:false})
     g.d.best[7]=1275
@@ -133,28 +193,35 @@ function catalogue() {
 
   group='滑行与特技'
   add('滑行 · 晴雪湾',g=>run(g,14))
-  add('转向 · 薄荷林',g=>{run(g,21,2);g.steer=-.72;g.ride.x=-1;g.ride.vx=-5;g.ride.yaw=.19})
-  add('冲上跳台 · 落日岬',g=>{run(g,35,3);g.ride.h+=1.05;g.ride.pitch=.32})
-  add('腾空 · 星灯港',g=>{run(g,42,4);g.ride.airborne=true;g.ride.h+=3.2;g.ride.pitch=.21})
-  add('空翻 · 连续特技',g=>{
-    run(g,47)
-    Object.assign(g.ride,{airborne:true,roll:1.35,pitch:.22,tricks:2})
-    g.ride.h+=3.9
-    g.pop('空翻  × 2')
+  add('转向 · 薄荷林',g=>{const r=run(g,19,2);g.steer=-.72;r.step(.23,g.steer)})
+  add('冲上跳台 · 落日岬',g=>jump(g,3,'ramp'))
+  add('腾空 · 星灯港',g=>jump(g,4,'air'))
+  add('空翻 · 空中转体',g=>jump(g,1,'flip'))
+  add('落地 · 滞空奖励',g=>jump(g,1,'land'))
+  add('磁铁吸附 · 第二站',g=>{
+    g.d.upgrades=[12,12,0,0]
+    const r=run(g,0,2)
+    const magnet=r.items.find(i=>i.kind==='magnet')!
+    glide(r,magnet.s+1,magnet.x)
+    g.pop('磁铁吸附')
   })
-  add('落地 · 滞空奖励',g=>{run(g,59);g.ride.airtime=1.2;g.pop('腾空 1.2 秒')})
-  add('磁铁吸附',g=>{run(g,25);g.ride.magnet=4.7;g.pop('磁铁吸附')})
   add('双火箭 · 第一次助推',g=>{
-    g.d.upgrades[3]=1
+    g.d.upgrades=[5,5,0,1]
     g.double=true
     run(g,73)
     g.ride.rocket()
     g.impulse.rocket=g.t-.24
   })
-  add('火箭已用完',g=>{g.d.upgrades[3]=1;run(g,104);g.ride.rockets=0;g.say('火箭已用完')})
-  add('雪道宝箱',g=>{run(g,158);g.ride.chests=1;g.pop('雪箱  +1')})
-  add('个人纪录旗',g=>{g.d.best[1]=135*METRES;run(g,108)})
-  add('冲刺 · 终点门',g=>{equip(g,[20,20,14,4]);run(g,g.ride.length-22)})
+  add('火箭已用完',g=>{
+    g.d.upgrades=[5,5,0,1]
+    const r=run(g,16)
+    r.rocket()
+    glide(r,104)
+    g.say('火箭已用完')
+  })
+  add('雪道宝箱',g=>finalStretch(g,'chest'))
+  add('个人纪录旗 · 蓝线',approach)
+  add('冲刺 · 终点门',g=>finalStretch(g,'gate'))
   add('暂停',g=>{run(g);g.show('pause')})
   add('暂停 · 局内设置',g=>{run(g);g.show('pause');g.show('settings')})
   add('离开雪道 · 确认',g=>{run(g);g.show('pause');g.show('quit')})
@@ -168,11 +235,7 @@ function catalogue() {
   add('救援 · 确认领取',g=>{end(g,'crash','rescue');g.requested='revive';g.show('ad')})
   add('原地救援 · 保护期',g=>{end(g,'crash','rescue');g.ride.revive();g.setMode('run')})
   add('结算 · 碰撞未完成',g=>{g.d.best[1]=1150;end(g,'crash','result')})
-  add('滑停 · 刷新个人纪录',g=>{
-    g.d.best[1]=485
-    g.d.lastDistance[1]=462
-    end(g,'stop','result')
-  })
+  add('滑停 · 刷新个人纪录',improve)
   add('结算 · 首次通关',g=>end(g,'finish','result'))
   add('结算 · 重玩已通关雪道',g=>{g.d.level=6;g.d.best[1]=courseMetres(1);end(g,'finish','result')})
   add('三倍金币 · 确认领取',g=>{end(g,'finish','result');g.requested='triple';g.show('ad')})
@@ -358,17 +421,9 @@ function catalogue() {
   })
   add('双火箭耗尽 · 前往补给',g=>{g.d.upgrades[3]=1;g.d.doubles=0;g.ready()})
   group='滑行与特技'
-  add('越过个人纪录旗',g=>{
-    g.d.best[1]=135*METRES
-    run(g,139)
-    g.passedAt=g.t-.35
-  })
+  add('越过个人纪录旗',pass)
   group='救援与结算'
-  add('滑停 · 未刷新纪录',g=>{
-    g.d.best[1]=712
-    g.d.lastDistance[1]=601
-    end(g,'stop','result')
-  })
+  add('滑停 · 未刷新纪录',fallShort)
 
   group='装备进阶'
   add('换装前 · 三项 Lv.5',g=>equip(g,[4,4,4,0]))
@@ -400,6 +455,17 @@ function catalogue() {
     run(g,90)
     g.ride.rocket()
     g.impulse.rocket=g.t-.24
+  })
+
+  group='纪录蓝线'
+  add('首次滑停 · 留下蓝线',g=>end(g,'stop','result'))
+  add('再次出发 · 接近蓝线',approach)
+  add('滑行中 · 越过蓝线',pass)
+  add('刷新纪录 · 蓝线前移',improve)
+  add('未刷新 · 保留历史落点',fallShort)
+  add('追平纪录 · 蓝线不变',g=>{
+    retry(g,improved)
+    end(g,'stop','result')
   })
   return cards
 }
@@ -528,7 +594,7 @@ export async function gallery(paint:(g:Game)=>HTMLCanvasElement):Promise<void> {
   const ctx=scratch.getContext('2d')!
   const links:Record<string,string>={
     '#design/penguin':'企鹅动作','#design/start':'启动与恢复','#design/finish':'救援与结算',
-    '#design/ride':'滑行与特技','#design/gear':'装备进阶',
+    '#design/ride':'滑行与特技','#design/gear':'装备进阶','#design/record':'纪录蓝线',
   }
   let active=links[location.hash]||groups[0], selected=0, visible:Card[]=[]
   const warmed=new Set<number>()

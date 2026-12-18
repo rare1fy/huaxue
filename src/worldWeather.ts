@@ -121,7 +121,8 @@ void main(){
   vec3 v = eye/max(.001,dist);
   vec3 N = normalize(n);
   vec3 L = normalize(vec3(-.6,1.,.6));
-  float fog = smoothstep(6.,108.-lean*32.,dist);
+  float fog = smoothstep(14.,108.-lean*32.,dist);
+  fog *= .48+.52*fog;
   vec3 col;
   #ifdef CLOUD
     gl_FragColor = vec4(mix(horizon,cloud,.48+.52*smoothstep(-.85,.73,N.y)),1.);

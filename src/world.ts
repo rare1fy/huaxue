@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { ground, HALF_WIDTH, ICE_HALF_WIDTH, ICE_LENGTH, RAMP_HEIGHT, RAMP_LENGTH, type Ride } from './ride'
+import { ground, HALF_WIDTH, ICE_HALF_WIDTH, ICE_LENGTH, RAMP_HEIGHT, RAMP_LENGTH, RAMP_HALF_WIDTH, type Ride } from './ride'
 import * as S from './worldSculpt'
 import { Weather } from './worldWeather'
 import { RaceFx } from './raceFx'
@@ -107,14 +107,16 @@ function groom() {
 function icePatches(ride:Ride){
   const g=new S.Sculpt()
   const columns=[-1,-.93,-.69,0,.69,.93,1]
-  const paint=[0xf6ffff,0x2ac3f0,0x8ee7fa,0x54c9ed,0x86e1ff,0x24c6f6,0xf4ffff]
+  const paint=[0xf6ffff,0xb9def9,0x75b8e9,0x93d7fc,0x6eb2ec,0xb8dcff,0xf4ffff]
   for(const lane of ride.ice) {
     const start=lane.s-ICE_LENGTH*.5
     for(let j=0;j<=ICE_LENGTH;j++){
       const s=start+j,y=ground(s,ride.level)+.013
       const edge=j===0||j===ICE_LENGTH
       for(let k=0;k<columns.length;k++){
-        const x=lane.x+columns[k]*ICE_HALF_WIDTH*(edge?.72:1)
+        const edgeFade=Math.min(1,Math.min(j,ICE_LENGTH-j)/3)
+        const ripple=.052*cos(s*1.1)+.036*sin(s*2.3+k*.16)
+        const x=lane.x+ICE_HALF_WIDTH*(columns[k]*(.67+.33*edgeFade)+ripple)
         const id=g.points.length/3
         g.vertex(x,y,-s,edge?0xe3ffff:paint[k])
         if(j&&k)g.quad(id-1-columns.length,id-columns.length,id,id-1)
@@ -248,6 +250,100 @@ class Row {
   }
 }
 
+// Exactly one record in the world. A new stop replaces the historical
+// position, so close results cannot produce overlapping depth surfaces.
+class PersonalBest extends Row {
+  private readonly parts: ReturnType<typeof S.recordLine>
+  private ride?: Ride
+  private position = -1
+  private stamp = -1
+  private planted = false
+  private pinX = 0
+  private pinY = 0
+  private side = -1
+  private rampX = 0
+  private rampEnd = -1
+
+  constructor(scene:T.Scene,material:T.Material) {
+    const parts=S.recordLine(W)
+    super(scene,parts.geometry,material,1)
+    this.parts=parts
+  }
+
+  mark(r:Ride,best:number,recordAge:number,fx:RaceFx) {
+    const planted=r.phase==='stop' && recordAge>=0
+    const s=planted?r.s:best
+    if (!(s>0 && s<r.length)) return
+    if (!planted && r.length-r.s>12) fx.record(r,s)
+    if (s-r.s>74 || s<r.s-9) return
+    const y=ground(s,r.level)
+    const age=planted?Math.min(.54,recordAge):.54
+    if (this.ride!==r || this.position!==s || this.planted!==planted) {
+      this.position=s
+      this.ride=r
+      this.planted=planted
+      this.stamp=-1
+      this.rampEnd=-1
+      // Fixed once placed. Face the open side when the sled stops near
+      // either fence, and keep the tip inside the portrait close-up.
+      this.side=r.x<-W+1.4?1:-1
+      this.pinX=r.x+this.side*.79
+      this.pinY=y
+      for (const item of r.items) {
+        if (item.s>s+RAMP_LENGTH) break
+        if (item.kind!=='ramp' || item.s<s) continue
+        this.rampX=item.x
+        this.rampEnd=item.s
+        if (Math.abs(item.x-this.pinX)<RAMP_HALF_WIDTH) this.pinY=this.rampHeight(s,r.level)
+        break
+      }
+    }
+    if (age!==this.stamp) {
+      this.stamp=age
+      this.shape(r,s,y,age)
+    }
+    this.place(0,y,s)
+    if (planted && recordAge<.77) fx.plant(r,recordAge,this.pinX,this.pinY)
+  }
+
+  private rampHeight(s:number,level:number) {
+    const end=this.rampEnd, start=end-RAMP_LENGTH
+    const y=ground(start,level)
+    return y+(ground(end,level)+RAMP_HEIGHT-y)*(s-start)/RAMP_LENGTH
+  }
+
+  private shape(r:Ride,s:number,y:number,age:number) {
+    const {positions,initial,flagStart}=this.parts
+    const spread=1-(1-Math.min(1,age/.32))**3
+    const left=r.x+(-W-r.x)*spread, right=r.x+(W-r.x)*spread
+    const gap=s>r.length-.84?.094:.047
+    const land=Math.min(1,Math.max(0,(age-.085)/.235))
+    const bounce=age<.32?0:.045*sin(PI*(age-.32)/.22)
+    const scale=Math.min(1,land*2.9)
+    for (let i=0;i<flagStart;i++) {
+      const z=initial[i*3+2]
+      let x=i%2?right:left, h=ground(s-z,r.level)+gap, offset=z
+      if (i>=flagStart/2) {
+        if (this.rampEnd<0) {
+          positions.setXYZ(i,0,0,0)
+          continue
+        }
+        const span=RAMP_HALF_WIDTH-.121
+        x=Math.min(this.rampX+span,Math.max(this.rampX-span,x))
+        offset=Math.min(s-this.rampEnd+RAMP_LENGTH,Math.max(s-this.rampEnd,z))
+        h=this.rampHeight(s-offset,r.level)+.062
+      }
+      positions.setXYZ(i,x,h-y,offset)
+    }
+    for (let i=flagStart;i<positions.count;i++) {
+      const k=i*3
+      positions.setXYZ(i,this.pinX-this.side*initial[k]*scale,
+        this.pinY-y+initial[k+1]*scale+.56*(1-land*land)+bounce,-this.side*initial[k+2]*scale)
+    }
+    positions.needsUpdate=true
+  }
+}
+
 export class World {
   private readonly accents: RaceFx
   private readonly weather: Weather
@@ -314,10 +410,15 @@ export class World {
       const grade = Math.atan2(next-y,5)
       for (const side of sides) {
         const x = side*(W+.34)
-        b.post.place(x,y,m)
-        if (i<last) b.rail.place(x,(y+next)*.5,m+2.5,1,0,grade,1,1/cos(grade))
-        if ((i+level)%4===0) b.flag.place(x,y,m,.69,(side<0?PI:0)+side*.35)
-        if(!this.lean && m-s<72) b.shade.place(x+.12,y+.038,m,.39,0,grade,1,.51)
+        // Timber guards at the launch deck and on exposed ridges. Leave
+        // natural snow banks along the rest of the descent.
+        const section=(i+level*2+side*3+14)%14
+        if(m<10 || section<4){
+          b.post.place(x,y,m)
+          if(i<last&&(m<5||section<3))b.rail.place(x,(y+next)*.5,m+2.5,1,0,grade,1,1/cos(grade))
+          if(!this.lean && m-s<72) b.shade.place(x+.12,y+.038,m,.39,0,grade,1,.51)
+        }
+        if(section===0)b.flag.place(x,y,m,.69,(side<0?PI:0)+side*.35)
         const seed = i*77+level*29+side*173
         const scale = .73+hash(seed)*1.12
         const treeX = side*(W+2.79+hash(seed+3)*5.9)
@@ -375,7 +476,7 @@ export class World {
     b.car.place(carX*c-19*u,liftY(carX),19*c+carX*u,.62,yaw-.22,0,.62,.62,.033*sin(t*1.6))
   }
 
-  private track(ride:Ride,t:number,best:number,finishAge:number) {
+  private track(ride:Ride,t:number,best:number,finishAge:number,recordAge:number) {
     const b = this.batches, level = ride.level
     this.accents.frame(ride,t,this.lean)
     for(let index=0;index<ride.items.length;index++) {
@@ -407,15 +508,12 @@ export class World {
         this.shadow(x,s,.6,.33)
       }
     }
-    if (best>0 && best<ride.length-12) {
-      if (best-ride.s<94 && best>ride.s-9) b.record.place(0,ground(best,level),best)
-      this.accents.record(ride,best)
-    }
+    b.record.mark(ride,best,recordAge,this.accents)
     this.accents.render(ride,finishAge,b.coin,b.gem)
     if (ride.length-ride.s<137) b.goal.place(0,ground(ride.length,level),ride.length)
   }
 
-  update(ride:Ride,t:number,best:number,camera?: T.Camera,lobby=false,lean=false,finishAge=0) {
+  update(ride:Ride,t:number,best:number,camera?: T.Camera,lobby=false,lean=false,finishAge=0,recordAge=-1) {
     this.lean=lean
     this.weather.quality(lean)
     if (this.level!==ride.level) {
@@ -461,7 +559,7 @@ export class World {
     }
     else {
       this.resort(ride.s,t)
-      this.track(ride,t,best,finishAge)
+      this.track(ride,t,best,finishAge,recordAge)
     }
     for(const batch of this.all) batch.commit()
   }
@@ -478,7 +576,7 @@ function batchesFor(scene:T.Scene,weather:Weather) {
     tree:row(tree,12), rock:row(S.crag(),52), snowman:row(S.snowFriend(),1),
     post:row(S.marker(),54), rail:row(S.rail(),54), flag:row(S.gateFlag(),18),
     towers:row(S.tower(),6), cable:row(wires(wireY,cableHalf,14,0,.36,.041),3), car:row(S.cableCar(),3),
-    ramp:row(S.jump(),4), record:row(S.recordLine(W),1), goal:row(S.goal(W),1),
+    ramp:row(S.jump(),4), record:new PersonalBest(scene,field), goal:row(S.goal(W),1),
     coin:row(S.pickup('coin'),40,toy), gem:row(S.pickup('gem'),10,toy),
     boost:row(S.pickup('boost'),4,toy), magnet:row(S.pickup('magnet'),4,toy),
     chest:row(S.pickup('chest'),3,toy),

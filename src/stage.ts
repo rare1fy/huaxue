@@ -227,7 +227,7 @@ export class Stage {
       const boost=Math.min(1,r.boost*3,Math.max(0,(g.t-g.impulse.rocket)*7))*(1-ease(finishAge/.55))
       const launch=g.mode==='run'&&!r.revived?Math.sin(Math.min(1,g.age/.5)*Math.PI):0
       cam.fov=48+diff*(9+Math.min(r.speed/8,5))+boost*4+launch*3
-      const dist=Math.max(7.6,3.83/aspect)*(1-diff)+7.54*diff
+      const dist=Math.max(7.6,3.83/aspect)*(1-diff)+9.84*diff
       const impact=(g.t-g.impulse.land)*24
       const lift=airborne*.71-(g.mode==='run'?.105*Math.sin(impact)*Math.exp(-impact*.37):0)
       const stop=result&&r.phase==='stop'?ease(g.age/.75):0
@@ -238,10 +238,10 @@ export class Stage {
       const shake=r.phase==='crash'?Math.sin(g.age*68)*Math.exp(-11*g.age):0
       const drift=close*(.75+turnBank*.65)+stop*.55
       cam.position.set(x*(.83+.17*close)+drift+.16*shake,
-        floor+(4.2+lift)*(1-close)+1.64*close,
-        z+dist*(1-close)+close*(4.9+.68*stop)*Math.max(1,.46/aspect))
+        floor+(4.2-.6*diff+lift)*(1-close)+1.64*close,
+        z+dist*(1-close)+close*(4.9+1.64*stop)*Math.max(1,.46/aspect))
       cam.lookAt(x*(.93+.07*close)+Math.max(-.6,Math.min(.6,r.vx*.08)),
-        floor+1.05+(readyFocus-1.05)*(1-diff)+airborne*.71*fall+.1*close+.346*diff*(1-close)-.57*stop,
+        floor+1.05+(readyFocus-1.05)*(1-diff)+airborne*.71*fall+.1*close+.42*diff*(1-close)-.52*stop,
         z-readyAhead*(1-diff)*(1-close))
       cam.rotateZ(.022*Math.tanh(r.vx/7)+turnBank*.04+.028*shake)
       this.rider.position.set(x,(win?floor+airborne*fall:r.h)+.82,z)
@@ -256,7 +256,7 @@ export class Stage {
     shade.scale.set(2.5,2.9,1)
     shade.material.opacity=g.lobby?1:1/(1+airborne*.9*(1-ease(finishAge/.43)))
     const best=result?g.previous:g.d.best[r.level]||0
-    this.world.update(r,g.t,best/METRES,cam,g.lobby||orbit<.39,lean,finishAge)
+    this.world.update(r,g.t,best/METRES,cam,g.lobby||orbit<.39,lean,finishAge,g.recordAge)
     this.effects.update(r,g.paused?0:dt,g.power,g.aim,ready,!g.lobby&&!ready,lean,finishAge,
       home,standWidth,home?1:1-orbit,home?settle*(1-show*(g.showcase===1||g.showcase===3?1:0)):1)
     if(showcasing)this.effects.showUpgrade(g.showcase,g.showAge,this.rider.rotation.y)

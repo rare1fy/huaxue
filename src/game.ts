@@ -9,6 +9,7 @@ import { FINISH_SECONDS, Pickups, TITLE_BEATS, TITLE_SECONDS, type Prize } from 
 export const HEROES=['雪球','阿柴','水手熊','小白兔','阿栗','橘团','小狐狸','奶糖','小钳']
 export const HERO_IDS=['penguin','shiba','bear','bunny','red_panda','cat','fox','puppy','crab'] as const
 export type Mode='home'|'garage'|'ready'|'run'|'outcome'|'rescue'|'result'
+const STOP_SECONDS=.82
 export class Game {
   meta=new Meta(platform.read())
   d=this.meta.data
@@ -31,6 +32,14 @@ export class Game {
   upgradeIndex=-1
   lastRun=0
   passedAt=-10
+  // The stop animation starts before the results are credited. Keep the
+  // previous record here so saving the new best cannot restart the effect.
+  get recordAge(){
+    if(this.ride.phase!=='stop')return -1
+    if(this.mode==='outcome'&&this.ride.distance>this.previous)return this.age
+    if(this.mode==='result'&&this.newRecord)return STOP_SECONDS+this.age
+    return -1
+  }
   tapId=''
   tapTime=-10
   pickups=new Pickups()
@@ -343,6 +352,7 @@ export class Game {
           if(kind==='chest')this.pop('雪箱  +1')
           continue
         }
+        if(kind==='stop')continue
         this.sound.play(kind)
         if(kind==='land'||kind==='trick'||kind==='magnet'||kind==='revive')this.impulse[kind]=this.t
         if(kind==='rocket'||kind==='boost'||kind==='revive')this.impulse.rocket=this.t
@@ -353,7 +363,12 @@ export class Game {
         if(kind==='land'&&value>.7)this.pop('腾空 '+value.toFixed(1)+' 秒')
       }
       if(r.phase!=='run')this.setMode('outcome')
-    }else if(this.mode==='outcome'&&this.age>(r.phase==='finish'?FINISH_SECONDS:.82)){
+    }else if(this.mode==='outcome'){
+      if(this.recordAge>=.32&&prev<.32){
+        this.sound.play('trick')
+        if(this.d.haptic)platform.vibrate()
+      }
+      if(this.age<(r.phase==='finish'?FINISH_SECONDS:STOP_SECONDS))return
       if(r.phase==='crash'&&!r.revived)this.setMode('rescue')
       else this.settle()
     }else if(this.mode==='result'){

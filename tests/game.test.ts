@@ -56,6 +56,7 @@ function tapRow(game: Game, icon: string) {
 describe('launch, interruption and recovery', () => {
   it('can launch for free without tickets or rocket ownership', () => {
     const g = new Game();
+    expect(g.d).toMatchObject({coins:0,gems:0,doubles:0});
     g.d.tickets = 0;
     const doubles = g.d.doubles;
     g.act('go');
@@ -77,6 +78,7 @@ describe('launch, interruption and recovery', () => {
 
   it('charges only the extra multipliers and double rocket on the first valid release', () => {
     const g = new Game();
+    g.d.doubles = 1;
     g.d.upgrades[3] = 1;
     g.act('go');
     g.act('more');
@@ -102,6 +104,7 @@ describe('launch, interruption and recovery', () => {
 
   it('leaves the launcher usable after returning from ticket supplies', () => {
     const g = new Game();
+    g.d.gems = 5;
     g.d.tickets = 1;
     g.act('go');
     g.act('more');
@@ -234,7 +237,10 @@ describe('launch, interruption and recovery', () => {
     expect(earned.distance).toBe(distance);
     expect(earned.win).toBe(false);
     expect(g.newRecord).toBe(true);
-    expect(earned.coins).toBeGreaterThan(0);
+    expect(g.ride.coins).toBe(0);
+    expect(g.ride.gems).toBe(0);
+    expect(earned.coins).toBe(distance);
+    expect(g.recordAge).toBeGreaterThan(.8);
     g.act('end');
     g.act('end');
     g.update(2);
@@ -253,6 +259,7 @@ describe('launch, interruption and recovery', () => {
     runUntil(g, 'result');
     expect(g.ride.phase).toBe('stop');
     expect(g.newRecord).toBe(false);
+    expect(g.recordAge).toBe(-1);
     expect(g.ride.distance).toBeLessThan(distance);
     const restored = new Game();
     expect(restored.d.best[1]).toBe(distance);
@@ -262,8 +269,40 @@ describe('launch, interruption and recovery', () => {
 });
 
 describe('tally and long-term progress', () => {
+  it('plants only a better stop, signals once at impact, and keeps the line through settlement', () => {
+    const g = new Game();
+    g.d.best[1] = 80;
+    g.act('go');
+    fire(g);
+    runUntil(g, 'outcome');
+    expect(g.recordAge).toBe(0);
+    expect(g.d.best[1]).toBe(80);
+    const cue = vi.spyOn(g.sound, 'play');
+    g.update(.31);
+    expect(cue).not.toHaveBeenCalledWith('trick');
+    g.update(.04);
+    expect(cue).toHaveBeenCalledWith('trick');
+    expect(g.recordAge).toBeCloseTo(.35);
+    runUntil(g, 'result');
+    expect(g.previous).toBe(80);
+    expect(g.d.best[1]).toBe(g.ride.distance);
+    expect(g.recordAge).toBeGreaterThan(.8);
+    expect(cue.mock.calls.filter(([id])=>id==='trick')).toHaveLength(1);
+    g.act('home');
+    expect(g.recordAge).toBe(-1);
+    g.act('go');
+    fire(g);
+    runUntil(g, 'outcome');
+    expect(g.recordAge).toBe(-1);
+    expect(g.ride.distance).toBe(g.previous);
+    runUntil(g, 'result');
+    expect(g.newRecord).toBe(false);
+    expect(g.recordAge).toBe(-1);
+  });
+
   it('signals passing the old record once and applies a manual triple to a short run', () => {
     const g = new Game();
+    g.d.coins = 100;
     g.d.best[1] = 8;
     g.d.lastDistance[1] = 4;
     g.act('go');
@@ -382,6 +421,7 @@ describe('tally and long-term progress', () => {
 
   it('keeps preview separate from ownership and persists paid and free equipment', () => {
     const g = new Game();
+    g.d.coins = 300;
     g.act('garage');
     g.act('nextItem');
     expect(g.hero).toBe(1);
@@ -408,8 +448,18 @@ describe('tally and long-term progress', () => {
 });
 
 describe('gear purchases and showcases', () => {
+  it('prices launch gear and income independently across the first visual upgrade', () => {
+    expect([0,1,2].map(i=>upgradePrice(i,0))).toEqual([50,50,100]);
+    expect([0,1,2].map(i=>upgradePrice(i,4))).toEqual([190,190,505]);
+    expect([0,1,2].map(i=>upgradePrice(i,5))).toEqual([270,270,760]);
+    for(const slot of [0,1,2]){
+      for(let rank=1;rank<32;rank++)expect(upgradePrice(slot,rank)).toBeGreaterThan(upgradePrice(slot,rank-1));
+    }
+  });
+
   it('returns from coin supplies to the workshop and handles an ad-assisted upgrade', () => {
     const g = new Game();
+    g.d.gems = 6;
     g.d.coins = 0;
     g.act('upgrades');
     g.act('up-2');

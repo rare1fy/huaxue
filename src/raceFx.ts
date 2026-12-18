@@ -253,28 +253,43 @@ export class RaceFx extends Strokes {
     if (r.phase !== 'run' || r.distance <= best*METRES) return
     if (this.recordAt < 0) this.recordAt = r.time
     const age = r.time - this.recordAt
-    if (age > .48) return
+    if (age > .36) return
     // The burst travels just outside the runners. Keep the centre open for
     // the next pickups, even when the record is broken at rocket speed.
     for (const side of sides) {
-      for (let i = 0; i < (this.lean ? 3 : 5); i++) {
-        const t = (age - i*.017)/.41
+      for (let i = 0; i < (this.lean ? 2 : 4); i++) {
+        const t = (age - i*.017)/.30
         if (t < 0 || t > 1) continue
         const lift = 1 - (1-t)**2
         const x = r.x + side*(.42 + lift*(.51 + .16*i))
-        const y = r.h + .31 + (1.84 - .22*i)*sin(t*PI*.85)
+        const y = r.h + .31 + (1.38 - .15*i)*sin(t*PI*.85)
         const s = r.s + .19 - .45*t
         const fade = 1 - t*t
         const a = side*(i*1.21 + t*3.4)
         if (i%2 === 0) {
-          this.star(x,y,s,(.075+.109*sin(t*PI))*fade,i===2?honey:gold,fade,a)
+          this.star(x,y,s,(.075+.109*sin(t*PI))*fade,i===2?white:cyan,fade,a)
         } else {
           const dx = .031*cos(a), dy = .031*sin(a)
-          this.pair(x+dy*2,y-dx*2,s,dx,dy,honey,fade,true)
-          this.pair(x-dy*2,y+dx*2,s,dx,dy,gold,fade,false)
+          this.pair(x+dy*2,y-dx*2,s,dx,dy,white,fade,true)
+          this.pair(x-dy*2,y+dx*2,s,dx,dy,cyan,fade,false)
         }
       }
     }
+  }
+
+  plant(r: Ride, age: number, x: number, y: number) {
+    // Time comes from the outcome animation. Simulation time is frozen
+    // after the sled stops, including the transition to the reward card.
+    const t = unit((age-.32)/.42)
+    if (t<=0 || t>=1) return
+    const count = this.lean ? 6 : 11
+    for (let j=0; j<count; j++) {
+      const a=j*2.4, spread=(1-(1-t)**2)*(.18+.26*(j%4)/3)
+      const h=.095+t*(1.51+.15*(j%3))-1.6*t*t
+      this.star(x+spread*cos(a),y+h,r.s+spread*sin(a),
+        (.049+.027*(j%3))*sin(t*PI),j%2?0x50d9ff:white,1-t*t,a+t)
+    }
+    this.star(x,y+1.011,r.s-.058,.164*sin(PI*t),honey,1-t*t,.41*t)
   }
 
   private impact(r: Ride, age: number) {

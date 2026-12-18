@@ -23,6 +23,31 @@ export function twinkles(c:Pen,x:number,y:number,r:number,t:number,color='#ffbd2
   c.restore()
 }
 
+const ribbons=['#13bdec','#ff7354','#ffb727','#39d5b3']
+// Two short arcs from the runners leave the centre and the flag legible.
+export function celebrateRecord(c:Pen,top:number,h:number,age:number,saver:boolean){
+  const t=age-.31
+  if(t<=0||t>=1.38)return
+  c.save()
+  const origin=top+h*(.56+.043*ease((age-.82)/.68))
+  for(let i=0;i<(saver?12:26);i++){
+    const q=(t-(i%5)*.038)/(1.01+(i%4)*.06)
+    if(q<=0||q>=1)continue
+    const k=(i*43%29)/29, side=i%2?1:-1
+    const x=195+side*(33+(82+k*68)*(1-(1-q)**3)+Math.sin(10*q+i)*9)
+    const y=origin-h*(.26+.135*((i*13)%17)/17)*arc(q)+h*.12*q
+    c.save()
+    c.globalAlpha=Math.min(1,q*11,(1-q)*4)
+    c.fillStyle=ribbons[(i+Math.floor(i/3))%4]
+    c.translate(x,y)
+    c.rotate(i+side*q*(5+k*4))
+    c.scale(.37+.63*Math.abs(Math.cos(13*q+i)),1)
+    c.fillRect(-2.9,-5,5.8,10)
+    c.restore()
+  }
+  c.restore()
+}
+
 // Gold bands are clipped to the same inset ellipse at every fill amount.
 export function loadingTrack(c:Pen,y:number,fraction:number,clock:number){
   const x=81,w=228

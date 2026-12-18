@@ -2,7 +2,9 @@
 
 [进入雪湾](https://save.sanplay.asia/huaxue/) · [界面图集](https://save.sanplay.asia/huaxue/#design) · [企鹅三视图](design/penguin.png) · [企鹅 GLB](design/penguin.glb) · [主视觉与界面设计](design/ui.png)
 
-在首页用金币升级弹弓、雪橇和收益，再挑战这条雪道的个人纪录。滑停后可以看到与上次的距离差，点「继续」回到首页。沿金币路线找跳台、滑入冰道保持速度，越过终点解锁下一站。
+新手从一次免费滑行开始。首站起步是开阔的雪坡，右侧有冰道，左侧有跳台。零星的金币标出可选路线。从第二站开始可以捡到磁铁。越过终点解锁下一站。
+
+首次滑停或刷新个人最佳时，[蓝线和小旗](https://save.sanplay.asia/huaxue/#design/record)会标出落点。下次滑行可直接看到目标。追平或滑得更短时，原纪录保持不变。点「继续」回到首页，用本局收入升级弹弓、雪橇和收益。
 
 弹弓和雪橇从 1 级起步，在 6、11、16、21 级更换外观。火箭消耗 1 颗晶石解锁，前四阶会更换推进器。点开[装备进阶](https://save.sanplay.asia/huaxue/#design/gear)可直接对比各阶段。
 

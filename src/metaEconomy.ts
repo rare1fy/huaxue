@@ -23,7 +23,7 @@ function monday(day: number) { return day - ((day + 3) % 7); }
 function newSave(now: number) {
   const day = localDay(now);
   return {
-    coins: 300, gems: 30, tickets: MAX_TICKETS, doubles: 1, autoTriple: false, noAds: false,
+    coins: 0, gems: 0, tickets: MAX_TICKETS, doubles: 0, autoTriple: false, noAds: false,
     level: 1, best: {} as Record<number, number>, lastDistance: {} as Record<number, number>, upgrades: [0, 0, 0, 0],
     hero: 0, sled: 0, heroes: [0], sleds: [0],
     sound: true, music: true, haptic: true, saver: false, reminders: true, rating: 0,

@@ -45,6 +45,7 @@ describe('snow bay save and progression', () => {
     expect(n.waitSeconds).toBe(600);
     n.refresh(MON+3500000);
     expect(n.data.tickets).toBe(MAX_TICKETS);
+    n.data.gems=5;
     click(n,'shop','雪票夹');
     n.refresh(MON+2*DAY);
     expect(n.data.tickets).toBe(15);
@@ -58,7 +59,7 @@ describe('snow bay save and progression', () => {
     const m=make();
     m.data.tickets--;
     m.record(RACE);
-    expect(m.data).toMatchObject({ tickets:9,coins:400,gems:32,chests:1,level:2,season:4,
+    expect(m.data).toMatchObject({ tickets:9,coins:100,gems:2,chests:1,level:2,season:4,
       today:{runs:1,wins:1,distance:192.4,airtime:1.5,coins:100},bank:25 });
     m.record({...RACE,win:false,distance:150});
     expect(m.data.best[1]).toBe(192.4);
@@ -76,7 +77,7 @@ describe('snow bay save and progression', () => {
     const stale = m.view('tasks').rows[0].id!;
     for(let i=0; i<4; i++) click(m,'tasks',i);
     m.act(stale);
-    expect(m.data.coins).toBe(550);
+    expect(m.data.coins).toBe(250);
     expect(m.data.chests).toBe(2);
     tab(m,'tasks','本周');
     click(m,'tasks',0);click(m,'tasks',1);click(m,'tasks','下一天');
@@ -167,7 +168,7 @@ describe('snow bay save and progression', () => {
     m.act(id);
     m.failOrder();
     m.act(id);
-    expect(m.data.gems).toBe(45);
+    expect(m.data.gems).toBe(15);
     expect(m.data.starter).toBe(true);
     click(m,'chain',0);
     click(m,'chain',1);
@@ -184,6 +185,7 @@ describe('snow bay save and progression', () => {
   it('supports premium retroactive claims, a full piggy bank, entitlements and settings', () => {
     const m=make();
     m.record({...RACE,coins:1200});
+    m.data.gems=30;
     click(m,'events',1);
     const start=m.data.coins;
     click(m,'seasonGuide','本周进阶');

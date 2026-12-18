@@ -36,7 +36,10 @@ export function ground(s: number, level: number): number {
   // to long swells beyond the first bend. A hill can return some speed.
   const roll = smooth(clamp(s / 20, 0, 1));
   const hills = smooth(clamp((s - 120) / 90, 0, 1));
-  return roll * (.36 * Math.sin(s * .052 + level) + .12 * Math.sin(s * .128 + level * .7)) +
+  // Blend into a shallow basin and climb back out, meeting the rolling
+  // snow with a level tangent at both ends of the dip.
+  const dip = smooth(clamp((s - 10) / 23, 0, 1)) - smooth(clamp((s - 33) / 23, 0, 1));
+  return -1.35 * dip + roll * (.36 * Math.sin(s * .052 + level) + .12 * Math.sin(s * .128 + level * .7)) +
     hills * (1.5 + Math.min(level, 10) * .085) * Math.sin(s * (.032 + (level % 5) * .003) + level);
 }
 
@@ -48,8 +51,6 @@ export function levelLength(level: number): number {
   return Math.min(1200, 820 + 38 * (levelNumber(level) - 1));
 }
 
-// Keep the first fork within reach of starter gear. Taking the inside line
-// earns a magnet, the outside line leads to a short ice run and a boost.
 // Fixed layouts make a record reproducible across retries and upgrades.
 function makeTrack(level: number, ice: { x: number; s: number }[]): TrackItem[] {
   const length = levelLength(level);
@@ -62,60 +63,53 @@ function makeTrack(level: number, ice: { x: number; s: number }[]): TrackItem[] 
   function add(kind: TrackItem['kind'], x: number, s: number, y?: number) {
     items.push({ kind, x, s, y, taken: false });
   }
-  function ramp(x: number, s: number, span: number) {
-    add('ramp', x, s);
-    for (let j = 1; j <= 5; j++) {
-      const t = j / 6;
-      add(j === 3 ? 'gem' : 'coin', x, s + span * t, 2.25 - t + 11 * t * (1 - t));
-    }
-  }
   const side = level % 2 ? 4.2 : -4.2;
-  for (let j = 0; j < 5; j++) add('coin', side * smooth(j / 4), 5 + 4 * j);
-  add('magnet', 0, 21);
-  ice.push({ x: side, s: 28 });
-  for (let s = 25; s < 55; s += 5) add('coin', side, s);
-  add('gem', side, 55);
-  add('boost', side, 61);
-  add('coin', side, 67);
-  ramp(-side, 35, 13);
+  // A long, clear run-in, then the two shoulders tell the player where
+  // the first opportunities are. The centre line stays completely free.
+  const entry = 49 + (level - 1) % 4;
+  const lip = 96 + ((level - 1) % 3) * 3;
+  ice.push({ x: side, s: entry });
+  add('coin', side, entry - 3);
+  add('coin', -side, lip - 16);
+  add('ramp', -side, lip);
 
-  const count = Math.floor((length - 95) / 98);
-  const span = (length - 95) / count;
-  let prev = side;
+  // Use one landmark at a time. Each stretch has its own way through:
+  // an ice strip, a jump or a boost. Ground coins only point out bends.
+  const count = Math.floor((length - 135) / 96);
+  const span = (length - 135) / count;
+  let prev = -side;
   for (let i = 0; i < count; i++) {
-    const start = 70 + span * i;
-    // The coin trail marks an optional route past a single obstacle.
-    // Keep ample snow to either side, with no walls or mandatory gates.
-    const x = prev ? (i > 0 && pick() < .29 ? prev : 0) : (pick() < .5 ? side : -side);
+    const start = 120 + span * i;
+    const x = !i ? prev : prev ? (pick() < .2 ? prev : 0) : (pick() < .5 ? side : -side);
     const alternate = x ? -x : (pick() < .5 ? side : -side);
     const beat = (i + level - 1) % 3;
-    const iceLane = beat === 1 ? alternate : x;
-    for (let j = 0; j < 7; j++) {
-      add('coin', prev + (x - prev) * smooth((j + 1) / 7), start + 4 + j * 5);
-    }
-    if (i || level > 1) {
-      let block = x && (i > 1 || level > 2) && pick() < .72 ? 0 : alternate;
-      if (block === iceLane) block = x ? 0 : -alternate;
-      add(pick() < .55 ? 'rock' : 'tree', block, start + 41);
-    }
-    if (level > 3 && i > 1 && pick() < .65) {
-      add('rock', alternate, start + 75);
+    if (!i) {
+      if (beat !== 1) add('boost', x, start + 14);
     } else {
-      add('gem', alternate, start + 78);
+      if (x !== prev) add('coin', (x + prev) / 2, start + 9);
+      const block = x && (i > 1 || level > 2) && pick() < .72 ? 0 : alternate;
+      add(pick() < .55 ? 'rock' : 'tree', block, start + 37);
     }
-    const special = i === count - 1 ? 'chest' : beat === 1 ? 'magnet' : 'gem';
-    add(special, x, start + 41);
-    ice.push({ x: iceLane, s: start + 51 });
-    for (let j = 0; j < 3; j++) add('coin', x, start + 48 + 6 * j);
+    const centre = start + 40 + (i % 3) * 3;
+    ice.push({ x, s: centre });
+    if (i === count - 1) add('chest', x, centre);
+    else if (beat === 1 && level > 1) add('magnet', x, centre - 12);
+    else if (beat === 2) add('gem', alternate, centre + 14);
+    else add('coin', x, centre);
+
     if (beat === 0) {
-      ramp(x, start + 69, 28);
+      add('ramp', x, start + 69);
+      add('gem', x, start + 83, 4.1);
+    } else if (beat === 1) {
+      add('boost', x, start + 69);
+      add('coin', x, start + 82);
     } else {
-      add('boost', beat === 1 ? x : alternate, start + 68);
-      for (let s = 76; s < span; s += 6) add('coin', x, start + s);
+      add('coin', x, start + 69);
+      if (level > 3 && i > 1) add('rock', alternate, start + 79);
     }
     prev = x;
   }
-  for (let j = 0; j < 4; j++) add(j === 3 ? 'gem' : 'coin', prev, length - 16 + j * 4);
+  add('gem', prev, length - 12);
   return items.sort((a, b) => a.s - b.s);
 }
 

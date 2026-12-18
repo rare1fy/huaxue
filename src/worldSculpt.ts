@@ -297,31 +297,35 @@ export function gateFlag() {
   return g.geometry()
 }
 
-/** Both pennants and the broken gold stripe share one instance. */
+/** One opaque draw for the lake-blue band, its optional continuation on
+ * a jump, and a single small pennant. Normals and colours never change. */
 export function recordLine(half: number) {
   const g = new Sculpt()
-  for (const side of [-1,1]) {
-    const x = (half+.04)*side
-    g.loft(x,0,0,[[-.2,.083,navy],[1.68,.063,navy],[1.73,.08,amber],[2.82,.07,amber]],8)
-    g.pad(x,2.85,0,.13,.13,.13,0xffcc36,1,8)
-    const flag = x-side*.74
-    g.pad(flag,2.15,0,.77,.476,.043,0xd37116,.18,8)
-    g.pad(flag,2.15,.032,.729,.43,.036,0xffbc1c,.18,8)
-    g.star(flag,2.15,.083,.351,white)
-  }
-  const step = 2*half/21
-  // Raised above the interpolated snow surface, including the steeper
-  // downhill spans. A darker leading edge keeps gold legible in full sun.
-  for (let i=-10;i<=10;i++) {
-    const x = i*step, w = .36*step, start = g.points.length/3
-    for (const [z,color] of [[-.143,0xffcc43],[.065,0xffac0b],[.143,0xdb670d]]) {
-      g.vertex(x-w,.045,z,color)
-      g.vertex(x+w,.045,z,color)
+  const lake = 0x087ddf, coral = 0xff503e
+  const bands = [[-.197,0x14539d],[-.16,0x128bd9],[-.10,0x4edffa],
+    [-.055,0xa0f9ff],[.04,0x25c1f9],[.139,lake],[.197,0x12479a]]
+  for (let n=0;n<2;n++) {
+    for (let k=0;k<bands.length;k++) {
+      const [z,color] = bands[k], i = g.points.length/3
+      g.vertex(-half,0,z,color)
+      g.vertex(half,0,z,color)
+      if (k) g.quad(i-2,i,i+1,i-1)
     }
-    g.quad(start,start+2,start+3,start+1)
-    g.quad(start+2,start+4,start+5,start+3)
   }
-  return g.geometry()
+  const flagStart=g.points.length/3
+  g.loft(0,0,0,[[-.054,.052,navy],[.068,.053,navy],[.097,.038,lake],
+    [.91,.026,navy],[.96,.034,white]],8)
+  g.pad(0,.067,0,.106,.066,.101,snow,.92,8)
+  g.pad(0,.977,0,.053,.053,.053,coral,1,8)
+  const k = g.points.length
+  g.loft(0,.752,0,[[0,0,coral],[0,.168,0xe13e36],[.048,.178,coral],
+    [.43,.038,0xff7a42],[.48,0,coral]],8,.55,.137)
+  g.rotate(k,0,.752,0,0,0,PI/2)
+  for (const z of [-.028,.028]) g.star(-.14,.752,z,.087,white)
+  const geometry=g.geometry()
+  const positions=geometry.getAttribute('position') as T.BufferAttribute
+  positions.setUsage(T.DynamicDrawUsage)
+  return {geometry,positions,initial:positions.array.slice(),flagStart}
 }
 
 export function goal(half: number) {

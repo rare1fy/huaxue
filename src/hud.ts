@@ -9,7 +9,7 @@ import iconsUri from './assets/icons.webp'
 import {UiMotion,clamp01,easeOut,popIn,type Layer} from './uiMotion'
 import type {Sheet} from './meta'
 import {drawSplashTitle} from './splashTitle'
-import {drawPickups, loadingTrack, powder, streaks, twinkles} from './overlayFx'
+import {celebrateRecord, drawPickups, loadingTrack, powder, streaks, twinkles} from './overlayFx'
 import {arc,ease,pop,unit,FINISH_SECONDS,TITLE_SECONDS,type Prize} from './motion'
 
 const navy='#142c50', muted='#526888', paper='#fffaf4',gold='#ffcc3a',teal='#19a8b2',coral='#ed633d'
@@ -393,7 +393,8 @@ export class Hud {
     const marker=top+h*(1-f)
     if(best>0){
       const y=top+h*(1-unit(best/(r.length*METRES)))
-      this.rect(x,y,24,4,2,g.passedAt>0?'#ffb435':'#fffbed')
+      this.rect(x,y,25,7,3,'#107bca')
+      this.rect(x,y,23,3,2,'#73f5ff')
       this.label(best+' m',x-18,y,15,navy,72,'right',3)
     }
     this.icon('heart',x,marker,27)
@@ -413,11 +414,13 @@ export class Hud {
     const t=this.motion.quiet?2:g.age
     const cy=this.top+this.safe*.755
     const u=pop(t/.32)
-    const label=g.newRecord?'个人新纪录':'本次滑行'
+    const label=g.newRecord?'个人新纪录':r.distance===g.previous?'追平纪录':'本次滑行'
     this.label(label,195,this.top+this.safe*.12-25*(1-u),30+5*u,g.newRecord?coral:navy,308,'center',6)
     this.label(r.distance+' m',195,this.top+this.safe*.199,47,navy,325,'center',5)
     const delta=r.distance-g.lastRun
-    this.label(g.lastRun?'上次 '+g.lastRun+' m   ·   '+(delta>=0?'+':'')+delta+' m':'本场最佳  '+g.target+' m',195,this.top+this.safe*.261,19,navy,288,'center',4)
+    const compare=g.lastRun&&delta?'上次 '+g.lastRun+' m   ·   '+(delta>0?'+':'')+delta+' m':
+      g.previous>r.distance?'距纪录还差 '+(g.previous-r.distance)+' m':''
+    if(compare)this.label(compare,195,this.top+this.safe*.26,19,navy,288,'center',4)
     if(g.newRecord){
       for(const side of [-1,1]){
         const y=this.top+this.safe*.117
@@ -431,10 +434,12 @@ export class Hud {
     this.rect(195,y,330,110,24,paper,5)
     const z=g.t-g.impulse.triple
     const count=z<.7?1/3+2/3*easeOut(z/.48):easeOut((t-.17)/.6)
-    this.icon('coin',70,y-22,36+7*arc((t-.3)/.32))
-    this.label('+'+pretty(Math.round(a.coins*count)),94,y-21,23,navy,115,'left')
-    this.icon('gem',245,y-22,33)
-    this.label('+'+Math.round(a.gems*easeOut((t-.42)/.35)),270,y-21,22,navy,59,'left')
+    this.icon('coin',a.gems?70:154,y-22,36+7*arc((t-.3)/.32))
+    this.label('+'+pretty(Math.round(a.coins*count)),a.gems?94:178,y-21,23,navy,115,'left')
+    if(a.gems){
+      this.icon('gem',245,y-22,33)
+      this.label('+'+Math.round(a.gems*easeOut((t-.42)/.35)),270,y-21,22,navy,59,'left')
+    }
     if(g.bonus===1)this.btn('triple','金币 ×3',195,y+22,202,39,gold,18,g.d.noAds?'':'video')
     else this.label('金币已三倍',195,y+22,18,coral)
     this.btn('home','继续',195,this.bottom-53+20*(1-pop((t-.125)/.32)),206,54,teal,24)
@@ -454,7 +459,8 @@ export class Hud {
       if(g.mode==='run')this.runProgress()
       this.label(r.distance+' m',195,t+39,32,navy,239,'center',5)
       if(g.previous>r.distance)this.label('还差 '+(g.previous-r.distance)+' m',312,t+82,16,navy,132,'center',4)
-      this.counter('coin',32,r.coins,30);this.counter('gem',112,r.gems,28)
+      if(r.coins)this.counter('coin',32,r.coins,30)
+      if(r.gems)this.counter('gem',112,r.gems,28)
       if(r.chests)this.counter('chest',185,r.chests,27)
       c.restore()
     }
@@ -474,7 +480,7 @@ export class Hud {
       twinkles(c,275,cy,22,(elapsed-.04)/.48)
       c.restore()
     }
-    const msg=r.boost>0?'火箭加速  '+r.boost.toFixed(1)+' s':r.shield>0?'救援保护  '+r.shield.toFixed(1)+' s':r.magnet>0?'磁铁  '+r.magnet.toFixed(1)+' s':r.airborne?'按住翻转':g.age<3?'左右滑动转向':''
+    const msg=r.boost>0?'火箭加速  '+r.boost.toFixed(1)+' s':r.shield>0?'救援保护  '+r.shield.toFixed(1)+' s':r.magnet>0?'磁铁  '+r.magnet.toFixed(1)+' s':r.airborne?'按住翻转':g.d.runs===0&&g.age<2.2?'左右滑动转向':''
     if(msg)this.label(msg,195,t+(g.t<g.noticeUntil?182:137),19,navy,280,'center',4)
     this.btn('jump',r.airborne?'翻转':r.jumpCooldown>.1?r.jumpCooldown.toFixed(1):'跳跃',58,y,74,66,teal,20)
     if(g.d.upgrades[3]){
@@ -485,7 +491,7 @@ export class Hud {
     if(g.d.upgrades[3])twinkles(c,332,y,41,boostAge/.51)
     twinkles(c,58,y,42,(g.t-g.impulse.jump)/.41,'#49dcff')
     this.label(Math.round(r.speed*3.6)+' km/h',195,y-8,24+5*arc(boostAge/.42),navy,164,'center',4)
-    this.label('滞空 '+r.airtime.toFixed(1)+' s  ·  '+r.tricks+' 圈',195,y+19,14,navy,184,'center',3)
+    if(r.airtime||r.tricks)this.label('滞空 '+r.airtime.toFixed(1)+' s  ·  '+r.tricks+' 圈',195,y+19,14,navy,184,'center',3)
   }
   private result(){
     if(this.g.ride.phase==='stop'){this.stopped();return}
@@ -682,6 +688,7 @@ export class Hud {
     const shift=page&&!this.motion.quiet?(1-pop(g.age/.29))*(g.mode==='home'?0:16):0
     c.save()
     if(shift)c.translate(0,shift)
+    if(!this.motion.quiet&&g.recordAge>=0)celebrateRecord(c,this.top,this.safe,g.recordAge,g.d.saver)
     if(g.mode==='home')this.lobby()
     else if(g.mode==='garage')this.garage()
     else if(g.mode==='result')this.result()
@@ -704,7 +711,7 @@ export class Hud {
       if(this.seenMode!==g.mode){this.previousMode=this.seenMode;this.seenMode=g.mode}
       const win=g.mode==='outcome'&&g.ride.phase==='finish'
       if(win&&g.age>FINISH_SECONDS-.21)powder(c,this.h,ease((g.age-FINISH_SECONDS+.21)/.21))
-      else if(g.mode==='result'&&g.age<.26)powder(c,this.h,1-ease(g.age/.26))
+      else if(g.mode==='result'&&g.ride.phase!=='stop'&&g.age<.26)powder(c,this.h,1-ease(g.age/.26))
       else if(g.age<.245&&g.mode==='home'&&this.previousMode==='ready'){
         powder(c,this.h,.84*(1-easeOut(g.age/.245)))
       }
