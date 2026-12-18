@@ -6,6 +6,7 @@ import { World } from './world'
 import { Effects, makeSled } from './sled'
 import { ground } from './ride'
 import { Hud } from './hud'
+import { Quality } from './performance'
 
 function softShadow(){
   const cv=makeCanvas(128,128),c=cv.getContext('2d')!
@@ -21,7 +22,7 @@ function softShadow(){
 }
 
 export class Stage {
-  readonly renderer=new T.WebGLRenderer({canvas:p.canvas,antialias:true,alpha:false,powerPreference:'high-performance'})
+  readonly renderer=new T.WebGLRenderer({canvas:p.canvas,antialias:p.dpr<1.5,alpha:false,powerPreference:'high-performance'})
   private scene=new T.Scene()
   private camera=new T.PerspectiveCamera(45,1,.04,450)
   private world=new World(this.scene)
@@ -35,7 +36,13 @@ export class Stage {
   private planeCam=new T.OrthographicCamera(-1,1,1,-1,.01,4)
   private hudMat=new T.MeshBasicMaterial({transparent:true,depthTest:false,depthWrite:false,toneMapped:false})
   private sun=new T.DirectionalLight(0xfff3de,2)
-  private frameScale=1
+  private quality=new Quality()
+  private gallery=!p.wx&&location.hash==='#design'
+  // Browsers composite the HUD independently. This avoids a full-screen
+  // CanvasTexture upload on every frame and keeps type crisp at lower 3D DPR.
+  private composite=p.wx||this.gallery
+  private hudAge=1
+  private previousHud=''
   hud=new Hud()
   constructor(){
     this.scene.add(this.rider,this.shadow)
@@ -46,16 +53,40 @@ export class Stage {
     rim.position.set(3,5,-7)
     this.scene.add(new T.HemisphereLight(0xfffaff,0xd4e0ff,1.85),this.sun,rim)
     this.renderer.autoClear=false
-    this.overlay.add(new T.Mesh(new T.PlaneGeometry(2,2),this.hudMat))
-    this.planeCam.position.z=1
+    if(this.composite){
+      this.overlay.add(new T.Mesh(new T.PlaneGeometry(2,2),this.hudMat))
+      this.planeCam.position.z=1
+    }else{
+      const c=this.hud.canvas
+      c.id='hud'
+      c.style.cssText='position:absolute;inset:0;margin:auto;pointer-events:none;box-shadow:none'
+      document.body.insertBefore(c,document.getElementById('boot'))
+    }
     this.resize()
   }
+  async prepare(g:Game){
+    // Compile the first rocket, tracks and powder shaders while the loading
+    // screen is up. Traverse hidden effects too, without spawning particles.
+    this.actor(g)
+    this.world.update(g.ride,0,0,this.camera,true,false)
+    await this.renderer.compileAsync(this.scene,this.camera)
+    if(this.composite)await this.renderer.compileAsync(this.overlay,this.planeCam)
+  }
+  private resolution(){
+    const dpr=this.gallery?p.dpr:this.quality.pixels(p.dpr,p.w,p.h)
+    this.renderer.setDrawingBufferSize(p.w,p.h,dpr)
+  }
   resize(){
-    this.renderer.setPixelRatio(this.frameScale*p.dpr)
-    this.renderer.setSize(p.w,p.h,false)
+    this.resolution()
     this.camera.aspect=p.w/p.h
     this.camera.updateProjectionMatrix()
     this.hud.resize()
+    this.hudAge=1
+    if(!this.composite){
+      this.hud.canvas.style.width=p.w+'px'
+      this.hud.canvas.style.height=p.h+'px'
+      return
+    }
     this.hudMat.map?.dispose()
     const texture=new T.CanvasTexture(this.hud.canvas)
     texture.colorSpace=T.SRGBColorSpace
@@ -110,8 +141,8 @@ export class Stage {
     return a
   }
   render(g:Game,dt:number){
-    const scale=g.d.saver?.78:1
-    if(this.frameScale!==scale){this.frameScale=scale;this.resize()}
+    if(!this.gallery&&this.quality.sample(dt,g.d.saver,!g.paused&&g.age>.36))this.resolution()
+    const lean=this.quality.lean
     const r=g.ride,cam=this.camera,ready=g.mode==='ready'
     const garage=g.mode==='garage',result=g.mode==='result'
     const floor=g.lobby?0:ground(r.s,r.level)
@@ -152,13 +183,21 @@ export class Stage {
     shade.rotation.x=-Math.PI/2+slope
     shade.scale.set(2.5,2.9,1)
     shade.material.opacity=g.lobby?1:1/(1+airborne*.9)
-    this.world.update(r,g.t,g.d.best[r.level]||0,cam,g.lobby)
-    this.effects.update(r,g.paused?0:dt,g.power,g.aim,ready,!g.lobby&&!ready)
+    this.world.update(r,g.t,g.d.best[r.level]||0,cam,g.lobby,lean)
+    this.effects.update(r,g.paused?0:dt,g.power,g.aim,ready,!g.lobby&&!ready,lean)
     this.renderer.clear()
     this.renderer.render(this.scene,cam)
-    this.hud.draw(g)
-    this.hudMat.map!.needsUpdate=true
-    this.renderer.render(this.overlay,this.planeCam)
+    this.hudAge+=dt
+    const stamp=g.mode+'|'+g.panel+'|'+g.pressed+'|'+g.toastUntil
+    // A mini-game has a single onscreen canvas. Keep the last uploaded HUD
+    // between updates. Touch response and aiming always bypass this throttle.
+    if(this.gallery||stamp!==this.previousHud||ready||this.hudAge>=.031||(!p.wx&&!lean&&g.mode==='run')){
+      this.previousHud=stamp
+      this.hudAge=0
+      this.hud.draw(g)
+      if(this.composite)this.hudMat.map!.needsUpdate=true
+    }
+    if(this.composite)this.renderer.render(this.overlay,this.planeCam)
     return p.canvas
   }
 }

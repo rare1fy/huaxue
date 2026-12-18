@@ -24,11 +24,13 @@
 npm ci
 npm run dev
 npm run check
+npm run build:server
 npm run wx
 ```
 
 - Web 使用 TypeScript、Three.js r162、CanvasTexture 与 Vite。直接打开 `dist/index.html` 可以离线游玩。首次点击或按键后启用音频。
 - `design/index.html` 在 Web 构建后进入图集，也可在开发地址末尾加 `#design`。图集使用单独的示例进度，可以按编号或关键词搜索，点击放大，左右键翻页。
+- 自有服务器使用 `dist-server/` 的首页和 `music/` 下的两首 MP3，挂载路径是 `/huaxue/`。只在需要播放时请求相应音乐，服务器应允许同源音频和分段请求。游戏与图集使用同一份页面。
 - 微信开发者工具以小游戏形式导入 `dist-wx`。首次构建使用游客 AppID，后续保留本地配置。两首背景音乐分别按需加载，主包和音乐分包单独计量。
 - `src/ride.ts` 以 120 Hz 更新滑行与碰撞。`src/game.ts` 管理发射、救援、结算和局外界面。`src/meta.ts` 与 `src/metaEconomy.ts` 负责活动、存档和奖励。
 - 企鹅「雪球」和小熊猫「阿栗」均使用混元 3D 多视图网格，每个模型 3,800 个三角面。项目内 `src/assets` 保存量化骨骼、几何与贴图。音乐和音效取自朵拉音频库，各源文件在 `src/audio.ts` 中标注。

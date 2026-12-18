@@ -36,7 +36,7 @@ export class Hud {
     this.h=p.h/this.unit
     this.top=p.top/this.unit
     this.bottom=this.h-p.bottom/this.unit
-    const s=Math.max(1.5,p.dpr)
+    const s=p.wx?Math.min(1.5,p.dpr):Math.max(1.5,p.dpr)
     this.canvas.width=Math.round(p.w*s)
     this.canvas.height=Math.round(p.h*s)
     this.c=this.canvas.getContext('2d')!

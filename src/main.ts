@@ -89,7 +89,7 @@ async function start(){
   if(!p.wx)await new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())))
   const g=new Game()
   const stage=new Stage()
-  await Promise.all([artReady,animalReady(HERO_IDS[g.hero])])
+  await Promise.all([artReady,animalReady(HERO_IDS[g.hero]),stage.prepare(g)])
   if(!p.wx){
     await Promise.all([document.fonts.load('800 28px Round'),document.fonts.load('800 24px Latin')])
     if(location.hash==='#design'){
@@ -100,10 +100,15 @@ async function start(){
     }
   }
   const input=controls(g,stage)
-  // Decode the rest off the critical path, before the first wardrobe swipe.
+  // Avoid CPU texture conversion spikes in the middle of a run.
   const others=HERO_IDS.filter(id=>id!==HERO_IDS[g.hero])
-  const preload=()=>{const id=others.shift();if(id)void animalReady(id).catch(()=>{}).finally(()=>setTimeout(preload,130))}
-  setTimeout(preload,800)
+  const preload=()=>{
+    if(!others.length)return
+    if(!g.active||g.mode!=='garage'){setTimeout(preload,850);return}
+    const id=others.shift()!
+    void animalReady(id).catch(()=>{}).finally(()=>setTimeout(preload,350))
+  }
+  setTimeout(preload,900)
   let last=-1,visible=false,lost=false
   if(!p.wx){
     p.canvas.addEventListener('webglcontextlost',e=>{
@@ -131,7 +136,8 @@ async function start(){
   function frame(time:number){
     p.frame(frame)
     if(!g.active||lost)return
-    if(last>=0&&g.d.saver&&time-last<31)return
+    // Keep high-refresh phones from running the whole scene at 120 Hz.
+    if(last>=0&&time-last<(g.d.saver||g.paused?30:10))return
     const dt=last>=0?Math.min(.10,Math.max(0,(time-last)/1000)):0
     last=time
     input();g.update(dt);stage.render(g,dt)

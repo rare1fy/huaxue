@@ -206,6 +206,11 @@ export function decodePackedAnimalGeometry(asset: PackedAnimalAsset | typeof pen
   return geo;
 }
 
+// Byte albedo has only 256 possible inputs per channel. Share tone
+// curves across every animal instead of running 3 powers per texel.
+const redLift = Float32Array.from({length:256},(_,n)=>Math.pow(n/255,.92)*1.035)
+const greenLift = Float32Array.from({length:256},(_,n)=>Math.pow(n/255,.93)*1.025)
+const blueLift = Float32Array.from({length:256},(_,n)=>Math.pow(n/255,.92)*1.025)
 const loaded = new Map<AnimalModelId, Promise<boolean>>()
 export async function animalReady(id:AnimalModelId) {
   getSharedAnimalMaterial(id)
@@ -252,9 +257,9 @@ function getSharedAnimalMaterial(id: AnimalModelId): THREE.MeshStandardMaterial 
             // Preserve crisp dark eyes/mouth/nose & rich warm fur tones while cleaning dull grey-green casts!
             if (lum > 0.18) {
               const mask = Math.min(1, (lum - 0.18) / 0.26);
-              const rLift = Math.pow(r, 0.92) * 1.035;
-              const gLift = Math.pow(g, 0.93) * 1.025;
-              const bLift = Math.pow(b, 0.92) * 1.025;
+              const rLift = redLift[d[i]];
+              const gLift = greenLift[d[i+1]];
+              const bLift = blueLift[d[i+2]];
               r = r + (rLift - r) * mask;
               g = g + (gLift - g) * mask;
               b = b + (bLift - b) * mask;

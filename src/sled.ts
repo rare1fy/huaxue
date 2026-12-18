@@ -241,7 +241,7 @@ class Tracks {
     this.mesh.visible = false;
   }
 
-  update(r: Ride, tail: Tail) {
+  update(r: Ride, tail: Tail, lean: boolean) {
     const last = this.history[this.head];
     if (!this.count || r.s !== last.s || last.air !== r.airborne) {
       this.head = (this.head + 1) % TRAIL;
@@ -259,11 +259,12 @@ class Tracks {
     a.air = r.airborne;
     a.boost = r.boost > 0;
     let vertices = 0;
-    for (let i = 0; i < this.count; i++) {
+    const limit = lean ? 30 : TRAIL;
+    for (let i = 0; i < Math.min(limit, this.count); i++) {
       const p = this.history[(this.head - i + TRAIL) % TRAIL];
       const age = r.time - p.time;
       if (age > 1 || r.s - p.s > 14) break;
-      const alpha = Math.min(1 - age, 1 - i / TRAIL, 1 - (r.s - p.s) / 14);
+      const alpha = Math.min(1 - age, 1 - i / limit, 1 - (r.s - p.s) / 14);
       const wave = p.air ? sin(p.time * 13) * Math.min(.14, age * .86) : 0;
       const height = p.air ? 0 : .019;
       const w = p.air ? .093 * alpha : .051;
@@ -401,6 +402,7 @@ class Spray {
   private shield = 0;
   private boost = 0;
   private pulseAt = 0;
+  private lean = false;
 
   constructor() {
     this.geo.setAttribute('position', this.position);
@@ -515,15 +517,17 @@ class Spray {
   }
 
   private burst(r: Ride, strong: boolean) {
-    for (let j = 0; j < (strong ? 52 : 26); j++) this.snow(r, j % 2 ? 1 : -1, strong ? 1.43 : .92, true);
+    const count = (strong ? 52 : 26) * (this.lean ? .62 : 1);
+    for (let j = 0; j < count; j++) this.snow(r, j % 2 ? 1 : -1, strong ? 1.43 : .92, true);
     this.ripples.pulse(r, strong ? 1.64 : 1.18, false);
   }
 
   private party(r: Ride) {
     // Two staggered paper fountains. They fire toward the centre and
     // decelerate at the crest while the player clears the gate.
-    for (let j = 0; j < 114; j++) {
-      const side = j % 2 ? 1 : -1, late = j > 64;
+    const count = this.lean ? 72 : 114;
+    for (let j = 0; j < count; j++) {
+      const side = j % 2 ? 1 : -1, late = j > count * .56;
       const p = this.emit(PAPER, r.x + side * (1.87 + random() * .44), r.h + (late ? 2.35 : .66) + random() * .67,
         -r.s + random() * 2 - 1.36, .71 + random() * .44, .078 + random() * .096, festival[j % festival.length]);
       p.vx = -side * (1.3 + random() * 3.5);
@@ -633,11 +637,12 @@ class Spray {
     }
   }
 
-  update(r: Ride, dt: number, tail: Tail) {
+  update(r: Ride, dt: number, tail: Tail, lean: boolean) {
+    this.lean = lean;
     if (dt > 0) {
       this.advance(dt);
       this.events(r);
-      if (r.phase === 'run') this.flow(r, dt, tail);
+      if (r.phase === 'run') this.flow(r, lean ? dt * .61 : dt, tail);
     }
     this.ripples.update(r, dt);
     let i = 0;
@@ -755,7 +760,7 @@ export class Effects {
     this.markers.instanceMatrix.needsUpdate = true;
   }
 
-  update(r: Ride, dt: number, power: number, aim: number, ready: boolean, active: boolean): void {
+  update(r: Ride, dt: number, power: number, aim: number, ready: boolean, active: boolean, lean = false): void {
     this.tick += dt;
     this.launcher.visible = ready || active && r.s < 8;
     this.markers.visible = ready && power >= MIN_POWER;
@@ -780,8 +785,8 @@ export class Effects {
     }
     this.previous = r;
     if (active) {
-      this.tracks.update(r, this.tail);
-      this.spray.update(r, Math.min(dt, .075), this.tail);
+      this.tracks.update(r, this.tail, lean);
+      this.spray.update(r, Math.min(dt, .075), this.tail, lean);
     } else {
       this.tracks.mesh.visible = this.spray.mesh.visible = this.spray.ripples.mesh.visible = false;
     }

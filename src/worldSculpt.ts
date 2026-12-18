@@ -14,10 +14,15 @@ export class Sculpt {
   readonly indices: number[] = []
   readonly colors: number[] = []
   private readonly tint = new T.Color()
+  private lastColor = -1
 
   vertex(x: number, y: number, z: number, color: number, ao = 1) {
     this.points.push(x, y, z)
-    const c = this.tint.setHex(color)
+    const c = this.tint
+    if (this.lastColor !== color) {
+      c.setHex(color)
+      this.lastColor = color
+    }
     this.colors.push(c.r * ao, c.g * ao, c.b * Math.sqrt(ao))
   }
 
@@ -85,9 +90,17 @@ export class Sculpt {
   geometry() {
     const g = new T.BufferGeometry()
     g.setAttribute('position', new T.Float32BufferAttribute(this.points,3))
-    g.setAttribute('color', new T.Float32BufferAttribute(this.colors,3))
+    // Lighting and albedo are linear. Pack static attributes once, leaving
+    // positions at full precision for the long track and tiny trim details.
+    const colors = new Uint8Array(this.colors.length)
+    for (let i=0;i<colors.length;i++) colors[i] = Math.round(this.colors[i]*255)
+    g.setAttribute('color', new T.BufferAttribute(colors,3,true))
     g.setIndex(this.indices)
     g.computeVertexNormals()
+    const normals = g.getAttribute('normal').array
+    const packed = new Int8Array(normals.length)
+    for (let i=0;i<packed.length;i++) packed[i] = Math.round(normals[i]*127)
+    g.setAttribute('normal', new T.BufferAttribute(packed,3,true))
     return g
   }
 }
@@ -103,9 +116,9 @@ export function spruce(deep: boolean) {
     const rows: Row[] = [[.1,0,dark],[.02,r*.85,dark],[.15,r,sage],[.32,r*.88,sage],
       [.28,r*.99,ice],[.36,r*1.03,0xe2f5ff],[.58,r*.80,snow],[h-.14,r*.34,j===2?snow:0xd5e6f8],
       [h,r*.16,snow],[h+.02,0,snow]]
-    g.loft(0,y,0,rows,16,1,1,(p,a,i) => {
+    g.loft(0,y,0,rows,12,1,1,(p,a,i) => {
       if (i===0 || i===rows.length-1) return
-      const petal = cos(a*6 + j*1.3) + .45*sin(a*3+j)
+      const petal = cos(a*5 + j*1.3) + .45*sin(a*3+j)
       p[1] -= .065 * petal * (i < 7 ? 1 : .18)
       p[0] += .035*petal*sin(a)*r + (i>6 ? .06 : 0)
       p[2] += .035*petal*cos(a)*r
@@ -117,7 +130,7 @@ export function spruce(deep: boolean) {
 export function crag() {
   const g = new Sculpt()
   g.loft(0,0,0,[[-.3,.38,navy],[0,.74,0x43638a],[.31,.82,0x698eb0],[.74,.65,0x859bbc],
-    [.68,.72,ice],[.83,.68,0xe4f6ff],[1.04,.49,snow],[1.12,0,snow]],14,.72,.87,
+    [.68,.72,ice],[.83,.68,0xe4f6ff],[1.04,.49,snow],[1.12,0,snow]],11,.72,.87,
     (p,a,i) => {
       if (i===7) return
       const v = sin(3*a+.1) * .09 + cos(5*a) * .043
@@ -131,20 +144,20 @@ export function crag() {
 export function chalet() {
   const g = new Sculpt()
   g.pad(0,1.16,0,2.05,1.64,1.78,0xd67c40,.14)
-  for (let i=0;i<5;i++) g.pad(0,.23+i*.45,0,2.11,.083,1.81,0xb66232,.14,8)
+  for (let i=0;i<3;i++) g.pad(0,.38+i*.71,0,2.11,.083,1.81,0xb66232,.14,8)
   g.pad(0,2.65,0,1.42,1.42,1.8,0xaa5737,.18,12,PI/4)
   for(const side of [-1,1]) {
     g.pad(side*1.14,3.28,0,1.54,.16,2.14,brown,.18,12,-side*.63)
     g.pad(side*1.21,3.50,0,1.63,.215,2.23,snow,.29,16,-side*.63)
     const x = side*1.27
-    g.pad(x,1.53,1.86,.48,.61,.14,brown)
-    g.pad(x,1.53,2,.37,.47,.06,0xffde66)
+    g.pad(x,1.53,1.86,.48,.61,.14,brown,.24,8)
+    g.pad(x,1.53,2,.37,.47,.06,0xffde66,.24,8)
     g.pad(x,1.53,2.08,.038,.49,.036,brown,.24,8)
     g.pad(x,1.53,2.08,.41,.041,.036,brown,.24,8)
-    g.pad(x,.99,2.02,.55,.12,.17,snow)
-    g.pad(side*2.08,1.52,0,.088,.53,.68,brown)
-    g.pad(side*2.15,1.52,0,.06,.41,.55,0xffda65)
-    g.pad(side*2.21,1.52,0,.046,.44,.041,brown)
+    g.pad(x,.99,2.02,.55,.12,.17,snow,.24,8)
+    g.pad(side*2.08,1.52,0,.088,.53,.68,brown,.24,8)
+    g.pad(side*2.15,1.52,0,.06,.41,.55,0xffda65,.24,8)
+    g.pad(side*2.21,1.52,0,.046,.44,.041,brown,.24,8)
   }
   g.pad(0,1.01,1.94,.55,1.12,.09,0x14687e)
   g.pad(.31,1,2.05,.08,.08,.07,amber,1,8)
@@ -220,7 +233,6 @@ export function pickup(kind: 'coin'|'gem'|'chest'|'magnet'|'boost') {
       [.087,.348,0xffea50],[.088,.294,0xfff998],[.061,.271,0xf88a0a],[.061,0,0xffb41c]],20)
     g.rotate(0,0,0,0,PI/2,0,0)
     g.star(0,0,.081,.239,0xfff680)
-    g.star(0,0,-.088,.239,0xffe86c)
   } else if (kind === 'gem') {
     g.loft(0,0,0,[[-.49,0,0x3168f4],[.076,.474,0x10dcfb],[.153,.476,0x9dffff],
       [.338,.26,0x31a8ff],[.34,0,0x94eeff]],7,.95,.72,

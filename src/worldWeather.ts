@@ -45,7 +45,7 @@ const skyFragment = `
 varying vec3 ray;
 varying vec2 skyPlane;
 uniform vec3 zenith, low, horizon, sun;
-uniform float clock, night, lobby;
+uniform float clock, night, lobby, lean;
 uniform sampler2D grain;
 void main(){
   vec3 d = normalize(ray);
@@ -58,9 +58,11 @@ void main(){
   col += sun * halo;
   float moon = 1.-night * (1.-smoothstep(.032,.034,length(d-light-vec3(.012,.012,0.))));
   col = mix(col,sun*1.22,(1.-lobby)*moon*(1.-smoothstep(.033,.035,disk)));
-  vec2 breeze = vec2(d.x*2.+clock*.0018,d.y*4.-d.z) + .045*sin(d.xy*13.);
-  float wisps = texture2D(grain,breeze*.74).r;
-  col += .047*smoothstep(.54,.81,wisps)*sun*smoothstep(.0,.4,h);
+  if(lean<.5){
+    vec2 breeze = vec2(d.x*2.+clock*.0018,d.y*4.-d.z) + .045*sin(d.xy*13.);
+    float wisps = texture2D(grain,breeze*.74).r;
+    col += .047*smoothstep(.54,.81,wisps)*sun*smoothstep(.0,.4,h);
+  }
   if(night>.5){
     float veil = .19+.06*sin(d.x*6.+clock*.21)+.04*sin(d.x*13.-clock*.24);
     float streak = .78+.17*sin(d.x*124.)+.05*cos(d.x*255.);
@@ -112,15 +114,20 @@ const sculptFragment = `
 varying vec3 p, n, albedo;
 uniform vec3 horizon, snow, shade, sun, cloud, sea;
 uniform sampler2D grain;
-uniform float clock, edge, night;
+uniform float clock, edge, night, lean;
 void main(){
   vec3 eye = cameraPosition - p;
   float dist = length(eye);
   vec3 v = eye/max(.001,dist);
   vec3 N = normalize(n);
   vec3 L = normalize(vec3(-.6,1.,.6));
-  float fog = smoothstep(6.,108.,dist);
+  float fog = smoothstep(6.,108.-lean*32.,dist);
   vec3 col;
+  #ifdef CLOUD
+    gl_FragColor = vec4(mix(horizon,cloud,.48+.52*smoothstep(-.85,.73,N.y)),1.);
+    #include <colorspace_fragment>
+    return;
+  #endif
   #ifdef SEA
     vec2 a = p.xz * vec2(.033,.21);
     float current = texture2D(grain,a+vec2(clock*.033,clock*.019)).r;
@@ -129,10 +136,14 @@ void main(){
     col += .5*smoothstep(1.39,1.54,current+wave);
   #else
     vec2 uv = p.xz + p.y*vec2(.29,.81);
-    vec4 grainy = texture2D(grain,uv*.41);
-    N = normalize(N+vec3(grainy.gb-.5,0.)*.045);
+    vec4 grainy = vec4(.5);
+    #if defined(SNOWFIELD) || defined(PORCH)
+      grainy = texture2D(grain,uv*.41);
+      N = normalize(N+vec3(grainy.gb-.5,0.)*.045);
+    #endif
     float lambert = max(0.,(dot(N,L)+.36)/1.36);
-    float rim = pow(max(0.,1.-dot(N,v)),3.);
+    float rim = max(0.,1.-dot(N,v));
+    rim = rim*rim*rim;
     vec3 dark = mix(vec3(.27,.38,.63),shade,.59);
     vec3 lit = mix(dark,sun*1.08,lambert);
     col = albedo * lit * (.98+.042*grainy.r);
@@ -140,10 +151,15 @@ void main(){
     #ifdef SNOWFIELD
       float axis = abs(p.x), margin = axis-edge;
       float s = p.z;
-      float compacted = texture2D(grain,vec2(p.x*.16,s*.048)).r;
-      float grooves = cos(p.x*58.)*.5+.5;
-      float spark = smoothstep(.86,.99,grainy.a)*(.5+.5*sin(clock*4.+p.x*32.+p.z*14.));
-      vec3 base = mix(shade,snow,.76+compacted*.135 - .058*grooves*exp(-dist*.075));
+      float tone=.75+grainy.r*.135;
+      float spark = smoothstep(.86,.99,grainy.a);
+      if(lean<.5){
+        float compacted = texture2D(grain,vec2(p.x*.16,s*.048)).r;
+        float grooves = cos(p.x*58.)*.5+.5;
+        spark *= .5+.5*sin(clock*4.+p.x*32.+p.z*14.);
+        tone=.76+compacted*.135 - .058*grooves*exp(-dist*.075);
+      }
+      vec3 base = mix(shade,snow,tone);
       // Snow-groomer marks, broad shallow sled ruts and alternating blue gate paint.
       float track = abs(abs(p.x+.46*sin(s*.24)+.72*cos(s*.12))-.53);
       float rut = 1.-smoothstep(.025,.080,track);
@@ -171,10 +187,6 @@ void main(){
       col = mix(col,horizon,.17+.52*(1.-smoothstep(-6.,22.,p.y)));
       fog = .0;
     #endif
-    #ifdef CLOUD
-      col = mix(horizon,cloud,.48+.52*smoothstep(-.85,.73,N.y));
-      fog = .0;
-    #endif
     #ifdef SCENERY
       float glass = step(.94,albedo.r)*step(.57,albedo.g)*step(albedo.b,.22);
       col += glass * vec3(1.,.56,.04) * (.2+.64*night);
@@ -199,7 +211,9 @@ void main() {
 }`
 
 export class Weather {
+  private readonly dust = new T.BufferGeometry()
   readonly uniforms = {
+    lean: {value: 0},
     zenith: {value: new T.Color()}, low: {value: new T.Color()}, horizon: {value: new T.Color()},
     snow: {value: new T.Color()}, shade: {value: new T.Color()}, sea: {value: new T.Color()},
     sun: {value: new T.Color()}, cloud: {value: new T.Color()}, night: {value: 0}, lobby:{value:0},
@@ -215,7 +229,7 @@ export class Weather {
     }))
     sky.frustumCulled = false
     sky.renderOrder = 1
-    const dust = new T.BufferGeometry()
+    const dust = this.dust
     const seeds = Float32Array.from({length:3*490},(_,i) => Math.sin(i*211.37+Math.sin(i)*321.)*10)
     dust.setAttribute('position',new T.BufferAttribute(seeds,3))
     const flakes = new T.Points(dust, new T.ShaderMaterial({
@@ -230,6 +244,11 @@ export class Weather {
     flakes.frustumCulled = false
     scene.add(sky,flakes)
     this.change(1)
+  }
+
+  quality(lean:boolean) {
+    this.uniforms.lean.value = lean ? 1 : 0
+    this.dust.setDrawRange(0,lean?224:490)
   }
 
   change(level:number) {

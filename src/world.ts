@@ -6,6 +6,7 @@ export { THEMES } from './worldWeather'
 
 const { cos, sin, PI, floor } = Math
 const W = HALF_WIDTH
+const sides = [-1,1] as const
 const hash = (n: number) => {
   const a = sin(n * 163.28 + 23.44)*213.173
   return a - floor(a)
@@ -15,16 +16,23 @@ const hash = (n: number) => {
 function groom(length:number, level:number) {
   const g = new S.Sculpt()
   const start = -36
-  const xs = [0,1.5,3,4.5,6,7,W,W+.48,W+.82,W+1.4,W+2.1,W+3.6,W+5.5,W+7.6,W+9.5,W+10.6,W+11,W+11.4,W+11.8,W+12]
+  // The lane is flat across x. Keep the boundary support edge so the
+  // bank normals do not interpolate across the entire width of the snow.
+  const xs = [0,W-.65,W,W+.48,W+1.4,W+2.1,W+3.6,W+5.5,W+7.6,W+9.5,W+10.6,W+11,W+11.4,W+12]
   const offsets = [...xs.slice(1).reverse().map(x => -x),...xs]
   const stride = offsets.length
   for (let s=start; s<=length+150; s++) {
     const base = ground(s,level)
+    let previousSide=0, drift=0, bend=0
     for (const x of offsets) {
       const side = Math.sign(x), d = Math.abs(x) - W
       const location = s*side + 71*level
-      const drift = .46+.26*sin(location*.17)+.17*cos(location*.39)
-      const cliff = (2.36*sin(.095*location)+1.27*sin(.23*location))*Math.max(0,(d-4)/8)
+      if (side!==previousSide && side!==0) {
+        drift = .46+.26*sin(location*.17)+.17*cos(location*.39)
+        bend = 2.36*sin(.095*location)+1.27*sin(.23*location)
+        previousSide = side
+      }
+      const cliff = bend*Math.max(0,(d-4)/8)
       let grade = 0, color = 0xf9fcff
       if (d>0) {
         if (d<=.5) grade = d*.08
@@ -74,20 +82,22 @@ function cloud() {
   for (const [x,y,z,w,h,d] of [
     [0,0,0,13,2.32,5],[-5,1.2,0,4.7,3.4,4],[-1,2.2,0,5.1,5.2,4.8],
     [4.32,1.56,.5,3.85,3.84,3.8],[8.04,1.2,-1,3.3,2.21,3.1],[.5,.65,3,6.1,2.23,3.3],
-  ]) g.pad(x,y,z,w,h,d,0xffffff,.97,16)
+  ]) g.pad(x,y,z,w,h,d,0xffffff,.97,12)
   return g.geometry()
 }
 
 const cableHalf = W + 6
 const wireY = (x: number) => 9.75+.23*x+.005*x*x
-function cable() {
+// Sweep one continuous tube for each wire. Adjacent sections share a ring.
+function wires(y:(x:number)=>number,half:number,n:number,z:number,gap:number,r:number) {
   const g = new S.Sculpt()
-  const dx = cableHalf / 7
-  for(let i=-7;i<7;i++) {
-    const x=i*dx, from = wireY(x), to = wireY(x+dx)
-    for(const z of [-.36,.36]) {
-      g.pad(x+dx/2,(from+to)/2,z,.512*Math.hypot(dx,to-from),.037,.037,
-        0x305680,.64,8,Math.atan2(to-from,dx))
+  for(const side of sides) for(let j=0;j<=n;j++) {
+    const x = (j*2/n-1)*half, start = g.points.length/3
+    for(let i=0;i<5;i++) {
+      const a = i*2*PI/5
+      g.vertex(x,y(x)+r*cos(a),z+gap*side+r*sin(a),0x335984)
+      const k=start+i, l=start+(i+1)%5
+      if(j) g.quad(k-5,l-5,l,k)
     }
   }
   return g.geometry()
@@ -115,16 +125,6 @@ function porch() {
 }
 
 const liftY = (x:number) => 5.3+.40*x+.008*x*x
-function liftWire() {
-  const g = new S.Sculpt()
-  for(let x=-8;x<8;x++) {
-    const a = liftY(x), b = liftY(x+1)
-    for(const z of [-19.23,-18.77]) {
-      g.pad(x+.5,(a+b)/2,z,.511*Math.hypot(1,b-a),.024,.024,0x3f5e7d,.8,8,Math.atan(b-a))
-    }
-  }
-  return g.geometry()
-}
 
 class Row {
   private readonly mesh: T.InstancedMesh
@@ -144,8 +144,13 @@ class Row {
     if (this.mesh.count>=this.size) return
     this.local.position.set(x,y,-s)
     this.local.scale.set(w,h,d)
-    this.local.rotation.set(pitch,yaw,tilt,'YXZ')
-    this.local.updateMatrix()
+    if (pitch===0 && tilt===0) {
+      const a=cos(yaw), b=sin(yaw)
+      this.local.matrix.set(a*w,0,b*d,x, 0,h,0,y, -b*w,0,a*d,-s, 0,0,0,1)
+    } else {
+      this.local.rotation.set(pitch,yaw,tilt,'YXZ')
+      this.local.updateMatrix()
+    }
     if (this.view) {
       this.bounds.copy(this.mesh.geometry.boundingSphere!).applyMatrix4(this.local.matrix)
       if (!this.view.intersectsSphere(this.bounds)) return
@@ -174,6 +179,8 @@ export class World {
   private readonly lift: T.Mesh
   private bed?: ReturnType<typeof groom>
   private level = 0
+  private lean = false
+  private origin = 0
 
   constructor(scene:T.Scene) {
     this.weather = new Weather(scene,W)
@@ -183,11 +190,12 @@ export class World {
     this.piste = new T.Mesh(new T.BufferGeometry(),this.weather.material('SNOWFIELD'))
     this.piste.frustumCulled = false
     this.deck = new T.Mesh(porch(),this.weather.material('PORCH'))
-    this.lift = new T.Mesh(liftWire(),this.weather.material('SCENERY'))
+    this.lift = new T.Mesh(wires(liftY,8,12,-19,.23,.028),this.weather.material('SCENERY'))
     scene.add(this.sea,this.piste,this.deck,this.lift)
   }
 
   private shadow(x:number,s:number,r:number,d=r) {
+    if (s-this.origin>(this.lean?39:74)) return
     const y = ground(s,this.level)
     const slope = ground(s+.5,this.level)-ground(s-.5,this.level)
     this.batches.shade.place(x,y+.038,s,r,0,Math.atan(slope),1,d)
@@ -211,16 +219,17 @@ export class World {
   private resort(s:number,t:number) {
     const b = this.batches
     const level = this.level
-    for (let i=floor(s/5)-3; i<=floor(s/5)+20; i++) {
+    const last=floor(s/5)+(this.lean?14:20)
+    for (let i=floor(s/5)-3; i<=last; i++) {
       const m = i*5
       const y = ground(m,level), next = ground(m+5,level)
       const grade = Math.atan2(next-y,5)
-      for (const side of [-1,1]) {
+      for (const side of sides) {
         const x = side*(W+.34)
         b.post.place(x,y,m)
-        if (i<floor(s/5)+20) b.rail.place(x,(y+next)*.5,m+2.5,1,0,grade,1,1/cos(grade))
+        if (i<last) b.rail.place(x,(y+next)*.5,m+2.5,1,0,grade,1,1/cos(grade))
         if ((i+level)%4===0) b.flag.place(x,y,m,.69,(side<0?PI:0)+side*.35)
-        this.shadow(x+.12,m+.19,.39,.51)
+        if(!this.lean && m-s<72) b.shade.place(x+.12,y+.038,m,.39,0,grade,1,.51)
         const seed = i*77+level*29+side*173
         const scale = .73+hash(seed)*1.12
         const treeX = side*(W+2.79+hash(seed+3)*5.9)
@@ -234,7 +243,7 @@ export class World {
           const u = m+2.5
           b.cabin.place(side*(W+5.4),ground(u,level)+.24,u,1.24,-side*.62)
         }
-        if ((i+side)%3===0 && !lodge) {
+        if ((i+side)%3===0 && !lodge && (!this.lean || m-s<42)) {
           b.rock.place((W+1.81)*side,y+.36,m,1.22,i*.7)
           b.rock.place((W+1.47)*side,y+.16,m+1.29,.77,i)
         }
@@ -243,7 +252,7 @@ export class World {
     if (s<32) b.cabin.place(-W-5.4,.24+ground(18,level),18,1.51,.48)
     for(let i=Math.max(0,Math.ceil((s-46)/73));i<=floor((s+76)/73);i++) {
       const z = 34+i*73
-      for (const sign of [-1,1]) {
+      for (const sign of sides) {
         const x = sign*cableHalf
         b.towers.place(x,0,z,1,0,0,wireY(x)/9.28,1)
       }
@@ -266,7 +275,7 @@ export class World {
     stand(b.fir,-4.83,21,.56,.86)
     stand(b.fir,3.99,14,1.02,.21)
     stand(b.pine,2.81,7.32,.59)
-    for(let i=0;i<23;i++) {
+    for(let i=0;i<(this.lean?14:23);i++) {
       const x = 24*hash(i+23)-12
       stand(i%2?b.pine:b.fir,x,32+hash(i)*27,.52+.67*hash(i+19),i)
     }
@@ -285,7 +294,7 @@ export class World {
       // A launch consumes its trigger, while the board and chase camera
       // still need to clear the back of the physical ramp.
       if ((item.taken && kind!=='ramp') || s<ride.s-12) continue
-      if (s>ride.s+105) break
+      if (s>ride.s+(this.lean?77:105)) break
       const y = ground(s,level)
       if (kind==='tree' || kind==='rock') {
         const r = kind==='tree' ? 1.37 : .99
@@ -309,7 +318,9 @@ export class World {
     }
   }
 
-  update(ride:Ride,t:number,best:number,camera?: T.Camera,lobby=false) {
+  update(ride:Ride,t:number,best:number,camera?: T.Camera,lobby=false,lean=false) {
+    this.lean=lean
+    this.weather.quality(lean)
     if (this.level!==ride.level || !this.bed) {
       this.level = ride.level
       this.weather.change(ride.level)
@@ -321,11 +332,11 @@ export class World {
     this.weather.uniforms.lobby.value = lobby ? 1 : 0
     // Debrief uses the terrace at the origin but retains the final race
     // distance in the ride so the result screen can show its rewards.
-    const origin = lobby ? 0 : ride.s
+    const origin = this.origin = lobby ? 0 : ride.s
     this.sea.position.z = -origin
     const {stride,start,geometry} = this.bed
-    const first = Math.max(0,floor(ride.s-24-start))
-    geometry.setDrawRange(first*stride,170*stride)
+    const first = Math.max(0,floor(ride.s-13-start))
+    geometry.setDrawRange(first*stride,(lean?110:150)*stride)
     if (camera) {
       camera.updateMatrixWorld()
       this.projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse)
@@ -355,7 +366,7 @@ function batchesFor(scene:T.Scene,weather:Weather) {
     fir:row(S.spruce(true),30), pine:row(tree,30), cabin:row(S.chalet(),10),
     tree:row(tree,12), rock:row(S.crag(),52), snowman:row(S.snowFriend(),1),
     post:row(S.marker(),54), rail:row(S.rail(),54), flag:row(S.gateFlag(),18),
-    towers:row(S.tower(),6), cable:row(cable(),3), car:row(S.cableCar(),3),
+    towers:row(S.tower(),6), cable:row(wires(wireY,cableHalf,14,0,.36,.041),3), car:row(S.cableCar(),3),
     ramp:row(S.jump(),4), record:row(S.recordPole(),1), goal:row(S.goal(W),1),
     coin:row(S.pickup('coin'),40,toy), gem:row(S.pickup('gem'),10,toy),
     boost:row(S.pickup('boost'),4,toy), magnet:row(S.pickup('magnet'),4,toy),
