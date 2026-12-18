@@ -1,0 +1,147 @@
+import { platform as p } from './platform'
+import { boot } from './boot'
+import { animalReady } from './animals'
+import { Game, HERO_IDS } from './game'
+import { Stage } from './stage'
+import { artReady } from './hud'
+
+function controls(g:Game,stage:Stage){
+  const hud=stage.hud
+  const keys=new Set<string>()
+  const contacts=new Map<number,{x:number,y:number,hit:string,mode:string,panel:string}>()
+  const clamp=(x:number)=>Math.max(-1,Math.min(1,x))
+  let drag=-1, flip=-1
+  p.pointer((type,px,py,id)=>{
+    const x=px/hud.unit,y=py/hud.unit
+    const hit=hud.hit(x,y)
+    if(type==='down'){
+      g.sound.unlock()
+      contacts.set(id,{x,y,hit,mode:g.mode,panel:g.panel})
+      g.pressed=hit
+      if(hit==='jump'||hit==='rocket'){
+        if(hit==='jump'){flip=id;g.flip=1}
+        g.act(hit)
+      }else if(!hit&&!g.panel&&drag===-1){
+        drag=id
+        if(g.mode==='ready')g.sound.play('charge')
+        if(g.mode==='run'&&g.ride.airborne)g.flip=1
+      }
+      return
+    }
+    const a=contacts.get(id)
+    if(!a)return
+    const dx=x-a.x,dy=y-a.y
+    const current=g.mode===a.mode&&g.panel===a.panel
+    if(id===drag&&current&&!g.panel){
+      if(g.mode==='ready'){
+        g.power=Math.max(0,clamp(dy/Math.min(155,hud.safe*.2)))
+        g.aim=clamp(-dx/133)
+      }else if(g.mode==='run'){
+        g.steer=clamp(dx/70)
+        if(g.ride.airborne)g.flip=dy>55?-1:1
+      }else if(g.mode==='garage'){
+        g.yaw+=dx*.015
+        a.x=x
+      }
+    }
+    if(type==='move')return
+    contacts.delete(id);g.pressed=''
+    if(id===flip){g.flip=0;flip=-1}
+    if(id===drag){
+      drag=-1;g.steer=0;if(flip===-1)g.flip=0
+      if(current&&g.mode==='ready'&&type==='up')g.fire()
+      else{g.aim=0;g.power=0}
+    }else if(type==='up'&&current&&hit&&a.hit===hit&&hit!=='jump'&&hit!=='rocket')g.act(hit)
+  })
+  if(!p.wx){
+    document.addEventListener('keydown',e=>{
+      if(e.repeat)return
+      g.sound.unlock()
+      keys.add(e.code)
+      if(e.code==='Escape'){g.act('back');return}
+      if(g.panel)return
+      if(e.code==='Space'||e.code==='Enter'){
+        e.preventDefault()
+        if(g.mode==='home')g.act('go')
+        else if(g.mode==='ready'){g.power=1;g.fire()}
+        else if(g.mode==='run'){g.act('jump');g.flip=1}
+        else if(g.mode==='result')g.act(g.ride.phase==='finish'?'next':'retry')
+        else if(g.mode==='rescue')g.act('end')
+      }
+      if(g.mode==='run'&&(e.code==='KeyR'||e.code==='ShiftLeft'))g.act('rocket')
+      if(g.mode==='garage'&&e.code.startsWith('Arrow'))g.act(e.code==='ArrowLeft'?'prevItem':'nextItem')
+    })
+    document.addEventListener('keyup',e=>{
+      keys.delete(e.code)
+      if(e.code==='Space'||e.code==='Enter')g.flip=0
+      if(drag<0)g.steer=0
+    })
+    window.addEventListener('blur',()=>{keys.clear();g.flip=g.steer=0})
+  }
+  return ()=>{
+    if(!g.paused&&g.mode==='run'&&drag===-1){
+      g.steer=Number(keys.has('ArrowRight')||keys.has('KeyD'))-Number(keys.has('ArrowLeft')||keys.has('KeyA'))
+    }
+  }
+}
+async function start(){
+  boot('loading')
+  if(!p.wx)await new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())))
+  const g=new Game()
+  const stage=new Stage()
+  await Promise.all([artReady,animalReady(HERO_IDS[g.hero])])
+  if(!p.wx){
+    await Promise.all([document.fonts.load('800 28px Round'),document.fonts.load('800 24px Latin')])
+    if(location.hash==='#design'){
+      boot('done')
+      const {gallery}=await import('./gallery')
+      await gallery(state=>stage.render(state,1/60))
+      return
+    }
+  }
+  const input=controls(g,stage)
+  // Decode the rest off the critical path, before the first wardrobe swipe.
+  const others=HERO_IDS.filter(id=>id!==HERO_IDS[g.hero])
+  const preload=()=>{const id=others.shift();if(id)void animalReady(id).catch(()=>{}).finally(()=>setTimeout(preload,130))}
+  setTimeout(preload,800)
+  let last=-1,visible=false,lost=false
+  if(!p.wx){
+    p.canvas.addEventListener('webglcontextlost',e=>{
+      e.preventDefault()
+      lost=true
+      if(g.mode==='run'&&!g.panel)g.show('pause')
+      g.save()
+      g.sound.set(false,false,false)
+      boot('lost')
+    })
+    p.canvas.addEventListener('webglcontextrestored',()=>{
+      stage.resize()
+      lost=false;last=-1
+      boot('done')
+    })
+  }
+  p.resize(()=>stage.resize())
+  p.active(active=>{
+    last=-1;g.active=active
+    if(!active){
+      if(g.mode==='run'&&!g.panel)g.show('pause')
+      g.save();g.sound.set(false,false,false)
+    }
+  })
+  function frame(time:number){
+    p.frame(frame)
+    if(!g.active||lost)return
+    if(last>=0&&g.d.saver&&time-last<31)return
+    const dt=last>=0?Math.min(.10,Math.max(0,(time-last)/1000)):0
+    last=time
+    input();g.update(dt);stage.render(g,dt)
+    if(!p.wx&&!visible&&g.t>.12){
+      visible=true;boot('done')
+    }
+  }
+  p.frame(frame)
+}
+start().catch(err=>{
+  console.error(err)
+  boot('error')
+})

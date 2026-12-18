@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#acdafa">
+<title>雪湾飞行队 · Snow Bay</title>
+<style>
+@font-face{font-family:Round;src:url('./src/assets/Round.woff2');font-weight:100 950}
+@font-face{font-family:Latin;src:url('./src/assets/Latin.woff2');font-weight:300 900}
+*{margin:0;touch-action:none;box-sizing:border-box;-webkit-user-select:none;user-select:none}
+html,body{height:100%;width:100%;overflow:hidden;overscroll-behavior:none}
+body{display:flex;justify-content:center;align-items:center;background:linear-gradient(155deg,#addbfa,#f5f4e8 65%,#abcee9);font:700 18px Latin,Round,sans-serif;color:#172f52}
+canvas{display:block;box-shadow:0 0 65px #0d507a2e;outline:none}
+#boot{position:absolute;inset:0;display:grid;place-content:center;text-align:center;background:linear-gradient(#84c6f8,#f2fbff);transition:opacity .25s;pointer-events:none}
+#boot[hidden]{display:none}
+#boot b{font-size:32px;letter-spacing:.05em}
+#boot p{font-size:14px;margin-top:14px;opacity:.7}
+#boot i{margin:22px auto;width:112px;height:5px;border-radius:3px;background:linear-gradient(90deg,#ffae37,#ffd953,#ffae37);animation:pulse 1s infinite alternate}
+@keyframes pulse{from{transform:scaleX(.5)}}
+</style>
+</head>
+<body>
+<canvas id="game" aria-label="雪湾飞行队，按住向下拖动蓄力，松开发射"></canvas>
+<div id="boot"><b>雪湾飞行队</b><p>准备雪橇中…</p><i></i></div>
+<script type="module" src="./src/main.ts"></script>
+</body></html>
