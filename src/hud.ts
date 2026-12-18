@@ -151,7 +151,7 @@ export class Hud {
     this.btn('prevItem','‹',38,cy,45,45,paper,32)
     this.btn('nextItem','›',352,cy,45,45,paper,32)
     this.rect(195,y-82,356,135,25,paper,3)
-    this.label((g.index+1)+' / '+names.length+'     '+(g.owned?'已收藏  ·  左右拖动旋转':g.free?'已达到解锁条件':'第 '+(g.index*3+1)+' 站免费解锁'),195,y-119,16,muted)
+    this.label((g.index+1)+' / '+names.length+'     '+(g.owned?(g.outfit?'已收藏  ·  左右拖动旋转':'拖动旋转  ·  点小伙伴挥手'):g.free?'已达到解锁条件':'第 '+(g.index*3+1)+' 站免费解锁'),195,y-119,16,muted)
     this.btn(g.priceText==='使用中'?'':'choose',g.priceText,195,y-59,212,55,g.priceText==='使用中'?'#e0edf5':gold,22)
   }
   private ready(){

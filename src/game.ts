@@ -43,6 +43,14 @@ export class Game {
   jumps=0
   impulse={land:-10,rocket:-10,coin:-10,gem:-10,chest:-10,trick:-10,change:-10}
   switchDirection=1
+  waveTime=-10
+  get greeting(){
+    if(this.mode==='home'||(this.mode==='result'&&this.ride.phase==='finish'))return 1
+    if(this.mode!=='garage')return 0
+    const t=this.t-this.waveTime
+    const u=Math.max(0,Math.min(1,t/.26,(2.5-t)/.4))
+    return u*u*(3-2*u)
+  }
   lastSave=''
   private tick=0
   get hero(){return this.mode==='garage'&&!this.outfit?this.index:this.d.hero}
@@ -55,7 +63,7 @@ export class Game {
   get lobby(){return ['home','garage','result'].includes(this.mode)}
   get paused(){return !this.active||!!this.panel}
   setMode(m:Mode){
-    this.mode=m;this.age=0;this.stack=[];this.power=this.aim=this.steer=this.flip=this.yaw=0
+    this.mode=m;this.age=0;this.waveTime=-10;this.stack=[];this.power=this.aim=this.steer=this.flip=this.yaw=0
     this.noticeUntil=this.toastUntil=0;this.pressed=''
   }
   save(){
@@ -172,12 +180,14 @@ export class Game {
       case 'double':if(!d.doubles)this.show('shop');else this.double=!this.double;break
       case 'rocket':if(!r.rocket())this.say(r.rockets?'加速中':'火箭已用完');break
       case 'jump':r.jump();break
+      case 'wave':if(this.mode==='garage'&&!this.outfit)this.waveTime=this.t;break
       case 'garage':this.setMode('garage');this.outfit=0;this.index=d.hero;break
-      case 'heroes':case 'sleds':this.outfit=Number(id==='sleds');this.index=this.outfit?d.sled:d.hero;this.yaw=0;break
+      case 'heroes':case 'sleds':this.outfit=Number(id==='sleds');this.index=this.outfit?d.sled:d.hero;this.yaw=0;this.waveTime=-10;break
       case 'prevItem':case 'nextItem':{
         const n=this.outfit?SLED_NAMES.length:HEROES.length
         this.switchDirection=id==='prevItem'?-1:1
         this.impulse.change=this.t
+        this.waveTime=-10
         this.index=(this.index+n+this.switchDirection)%n;this.yaw=0;break
       }
       case 'choose':{

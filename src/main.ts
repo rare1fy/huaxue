@@ -8,7 +8,7 @@ import { artReady } from './hud'
 function controls(g:Game,stage:Stage){
   const hud=stage.hud
   const keys=new Set<string>()
-  const contacts=new Map<number,{x:number,y:number,hit:string,mode:string,panel:string}>()
+  const contacts=new Map<number,{x:number,y:number,hit:string,mode:string,panel:string,travel:number}>()
   const clamp=(x:number)=>Math.max(-1,Math.min(1,x))
   let drag=-1, flip=-1
   p.pointer((type,px,py,id)=>{
@@ -16,7 +16,7 @@ function controls(g:Game,stage:Stage){
     const hit=hud.hit(x,y)
     if(type==='down'){
       g.sound.unlock()
-      contacts.set(id,{x,y,hit,mode:g.mode,panel:g.panel})
+      contacts.set(id,{x,y,hit,mode:g.mode,panel:g.panel,travel:0})
       g.pressed=hit
       if(hit==='jump'||hit==='rocket'){
         if(hit==='jump'){flip=id;g.flip=1}
@@ -40,6 +40,7 @@ function controls(g:Game,stage:Stage){
         g.steer=clamp(dx/70)
         if(g.ride.airborne)g.flip=dy>55?-1:1
       }else if(g.mode==='garage'){
+        a.travel+=Math.abs(dx)
         g.yaw+=dx*.015
         a.x=x
       }
@@ -50,6 +51,8 @@ function controls(g:Game,stage:Stage){
     if(id===drag){
       drag=-1;g.steer=0;if(flip===-1)g.flip=0
       if(current&&g.mode==='ready'&&type==='up')g.fire()
+      else if(current&&g.mode==='garage'&&!g.outfit&&type==='up'&&a.travel<8&&Math.abs(dy)<9&&
+        Math.abs(x-195)<122&&Math.abs(y-hud.top-hud.safe*.5)<hud.safe*.21)g.act('wave')
       else{g.aim=0;g.power=0}
     }else if(type==='up'&&current&&hit&&a.hit===hit&&hit!=='jump'&&hit!=='rocket')g.act(hit)
   })
@@ -92,7 +95,7 @@ async function start(){
   await Promise.all([artReady,animalReady(HERO_IDS[g.hero]),stage.prepare(g)])
   if(!p.wx){
     await Promise.all([document.fonts.load('800 28px Round'),document.fonts.load('800 24px Latin')])
-    if(location.hash==='#design'){
+    if(stage.gallery){
       boot('done')
       const {gallery}=await import('./gallery')
       await gallery(state=>stage.render(state,1/60))

@@ -37,7 +37,7 @@ export class Stage {
   private hudMat=new T.MeshBasicMaterial({transparent:true,depthTest:false,depthWrite:false,toneMapped:false})
   private sun=new T.DirectionalLight(0xfff3de,2)
   private quality=new Quality()
-  private gallery=!p.wx&&location.hash==='#design'
+  readonly gallery=!p.wx&&/^#design(?:$|\/)/.test(location.hash)
   // Browsers composite the HUD independently. This avoids a full-screen
   // CanvasTexture upload on every frame and keeps type crisp at lower 3D DPR.
   private composite=p.wx||this.gallery
@@ -112,7 +112,7 @@ export class Stage {
     this.boards.forEach((a,i)=>a.visible=i===g.sled&&!result)
     const a=this.actors.get(g.hero)!
     const r=g.ride,air=r.airborne&&!g.lobby
-    const wave=g.mode==='home'||result&&r.phase==='finish'
+    const wave=g.greeting
     const bob=Math.sin(g.t*3.1)
     const scale=g.hero===8?1.05:1.58
     const load=Math.min(1,(g.t-g.impulse.land)/.32)
@@ -124,10 +124,11 @@ export class Stage {
     a.root.position.set(0,result?.015+.24*hop:.273,0)
     a.root.scale.set(scale,scale*(1-crouch+.009*bob),scale)
     a.root.rotation.y=garage?0:g.lobby?.53+Math.sin(g.t*1.25)*.09:0
-    a.rotWorld('Head',-.045+.04*bob,g.lobby?.08*Math.sin(g.t*1.5):-.035*r.vx,wave?.125+.035*bob:.035*bob)
-    a.rotWorld('Spine',g.lobby?0:.19+crouch,wave?.1:0,wave?.09:-r.vx*.017)
-    a.rotWorld('UpperArm_L',-.15,0,wave?1.28+.2*Math.sin(6*g.t):garage?.08:air?1.18:.64)
-    a.rotWorld('ForeArm_L',-.03,0,wave?.15:0)
+    a.rotWorld('Head',-.045+.04*bob,g.lobby?.08*Math.sin(g.t*1.5):-.035*r.vx,.125*wave+.035*bob)
+    a.rotWorld('Spine',g.lobby?0:.19+crouch,.1*wave,g.lobby?.09*wave:-r.vx*.017)
+    const rest=g.lobby?.08:air?1.18:.64
+    a.rotWorld('UpperArm_L',-.15,0,rest+(1.28+.2*Math.sin(6*g.t)-rest)*wave)
+    a.rotWorld('ForeArm_L',-.03,0,.15*wave)
     a.rotWorld('UpperArm_R',-.18,0,air?-1.25:g.lobby?-.17-.1*bob:-.6)
     a.rotWorld('ClawArm_L',0,0,bob*.3)
     a.rotWorld('ClawArm_R',0,0,-bob*.3)

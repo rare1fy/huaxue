@@ -300,6 +300,17 @@ function catalogue() {
     add(name)
     cards[cards.length-1].boot=boot
   }
+  group='企鹅动作'
+  const pose=(yaw:number,wave:boolean)=> (g:Game)=>{
+    g.setMode('garage')
+    g.t=Math.PI*.75
+    g.yaw=.594+yaw
+    if(wave)g.waveTime=g.t-.65
+  }
+  add('企鹅 · 自然垂翅',pose(0,false))
+  add('企鹅 · 挥手正面',pose(0,true))
+  add('企鹅 · 抬翅侧面',pose(-1.07,true))
+  add('企鹅 · 展翅背面',pose(Math.PI,true))
   return cards
 }
 
@@ -425,7 +436,7 @@ export async function gallery(paint:(g:Game)=>HTMLCanvasElement):Promise<void> {
   const slide=el('.slide'), preview=el<HTMLImageElement>('.slide img')
   const scratch=document.createElement('canvas')
   const ctx=scratch.getContext('2d')!
-  let active=groups[0], selected=0, visible:Card[]=[]
+  let active=location.hash==='#design/penguin'?'企鹅动作':groups[0], selected=0, visible:Card[]=[]
   const warmed=new Set<number>()
   const nextFrame=()=>new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()))
   const fontReady=Promise.all([document.fonts.load('700 18px Round','雪湾'),document.fonts.load('700 18px Latin','123')])

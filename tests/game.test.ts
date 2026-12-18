@@ -231,6 +231,25 @@ describe('tally and long-term progress', () => {
     expect(g.d.level).toBe(4);
   });
 
+  it('lets the player turn and wave without buying or switching characters',()=>{
+    const g=new Game()
+    g.act('garage')
+    g.yaw=-1
+    g.act('wave')
+    expect(g.greeting).toBe(0)
+    g.update(.32)
+    expect(g.greeting).toBe(1)
+    expect(g.yaw).toBe(-1)
+    g.update(2.3)
+    expect(g.greeting).toBe(0)
+    g.act('wave')
+    g.act('nextItem')
+    g.update(.3)
+    expect(g.greeting).toBe(0)
+    expect(g.d.hero).toBe(0)
+    expect(g.d.heroes).toEqual([0])
+  })
+
   it('keeps preview separate from ownership and persists paid and free equipment', () => {
     const g = new Game();
     g.act('garage');
