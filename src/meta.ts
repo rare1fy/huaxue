@@ -4,7 +4,7 @@ export type { Save, Summary } from './metaEconomy';
 
 export type Row = {
   icon: string; title: string; desc?: string; button?: string; id?: string;
-  disabled?: boolean; progress?: number; hot?: boolean;
+  disabled?: boolean; progress?: number; hot?: boolean; video?: boolean;
 };
 export type Sheet = {
   title: string; sub?: string;
@@ -125,7 +125,10 @@ export class Meta extends Economy {
     if (sections[page]) sheet.tabs = sections[page].map((label,i) => ({ label, id:'@' + page + ':' + i, active: i === n }));
     const rows = sheet.rows.map(({ tap, demo, ...r }) => {
       if (tap && r.id) r.id = '~' + page + ':' + n + ':' + r.id;
-      if (demo === '广告' && this.data.noAds && !r.disabled) r.button = '领取';
+      if (demo === '广告' && !r.disabled) {
+        r.video = !this.data.noAds;
+        if (!r.video) r.button = '领取';
+      }
       return r;
     });
     if (this.until > this.now) sheet.note = this.message;
@@ -264,7 +267,7 @@ export class Meta extends Economy {
     return { title:'雪箱码头', sub:'已开启 ' + d.opened + ' 个雪箱',rows:[
       { ...action('box','雪道宝箱','拥有 ' + d.chests + ' 个',d.chests ? '打开' : '暂无','slope',() => claim('slope')),hot:d.chests>0,disabled:d.chests<=0 },
       { ...action('gift','码头补给', ready ? '每四小时可领一次' : timer(d.chestAt-this.now),ready ? '打开' : '等待','pier',() => claim('pier')),hot:ready,disabled:!ready },
-      { ...action('star','加赠雪箱','今日剩余 ' + (2-d.adChests) + ' 次','演示','promo',() => {
+      { ...action('star','加赠雪箱','今日剩余 ' + (2-d.adChests) + ' 次',d.adChests>=2?'已领完':'雪箱 +1','promo',() => {
         d.adChests++;
         this.receive({chests:1});
       }),demo:'广告',disabled:d.adChests>=2 },
@@ -339,7 +342,7 @@ export class Meta extends Economy {
       }),
       { ...action('calendar','往前翻','查看漏领礼物','上一页','prev',() => { this.calendarFocus=index-1; }),disabled:index===0 },
       { ...action('calendar','往后翻','预览后续礼物','下一页','next',() => { this.calendarFocus=index+1; }),disabled:index===8 },
-    ],note:'每25天更新，错过可通过本地广告演示补领' };
+    ],note:'每25天更新，错过的礼物可以补领' };
   }
 
   private bank(): Page {
@@ -372,7 +375,7 @@ export class Meta extends Economy {
       trade('雪票夹',{tickets:5},5),
       trade('金币袋',{coins:300},6),
       trade('双火箭',{doubles:2},4),
-      { ...action('ticket','免费雪票','今日剩余 '+(3-d.adTickets)+' 次','演示','ad',() => {
+      { ...action('ticket','免费雪票','今日剩余 '+(3-d.adTickets)+' 次',d.adTickets>=3?'已领完':'雪票 +3','ad',() => {
         d.adTickets++;
         this.receive({tickets:3});
       }),demo:'广告',disabled:d.adTickets>=3 },
@@ -385,7 +388,7 @@ export class Meta extends Economy {
       }),demo:'购买',disabled:d.starter },
       { ...action('bag','连环礼包','本周已领 '+d.chain+'/5','查看','chain'),hot:d.chain<5 && d.chain%2===0 },
       action('calendar','节日集市','限定组合与回购补给','前往','specials'),
-      { ...action('flag','雪坡救援','连续两次失利后开放',d.failures>=2 ? '演示' : '未开放','rescue',() => {
+      { ...action('flag','雪坡救援','连续两次失利后开放',d.failures>=2 ? '领取' : '未开放','rescue',() => {
         d.failures=0;
         this.grant({coins:200,doubles:1});
       }),demo:'广告',disabled:d.failures<2 },
@@ -437,32 +440,36 @@ export class Meta extends Economy {
     }),note:'加购仅为本地演示，不会扣款' };
   }
 
+  failOrder() {
+    if (this.order?.status === 'ready') this.order.status = 'failed';
+  }
+
   private demo(): Page {
     const order = this.order;
     if (!order) return { title:'演示已结束', rows:[action('check','返回雪湾','没有待处理的演示','返回','back')] };
     const {status,row} = order;
-    const title = row.demo+'演示';
-    const sub = '仅在本机模拟，不会扣款';
+    const video = row.demo === '广告';
+    const title = video ? '额外奖励' : '模拟购买';
+    const sub = video ? undefined : '仅在本机模拟，不会扣款';
     const item = { icon:row.icon,title:row.title,desc:row.desc };
     if (status === 'paid') return {title:'已收下',sub,rows:[
       {...item,desc:row.id==='ad'?'获得 3 张雪票':row.id==='promo'?'获得 1 个雪箱':row.desc},action('check','领取成功','奖励或权益已到账','返回','back'),
     ]};
     if (status === 'expired') return {title:'已过期',sub,rows:[action('calendar','内容已刷新','请返回重新选择','返回','back')]};
-    if (status === 'failed' || status === 'cancelled') return { title:status==='failed'?'演示失败':'已取消',sub,rows:[
+    if (status === 'failed' || status === 'cancelled') return { title:status==='failed'?'未能完成':'已取消',sub,rows:[
       item,action('snow','未发放奖励','可重新尝试','重试','retry',() => { order.status='ready'; }),
       action('check','稍后再来','已保留原有余额','返回','back'),
     ]};
     return {title,sub,rows:[
       item,
-      action('check',row.demo==='购买'?'确认模拟购买':'模拟看完广告','成功后本地发放','确认','confirm',() => {
+      { ...action('check',video?'收下奖励':'确认模拟购买','','确认','confirm',() => {
         const current = this.find(order.key);
         if (order.day!==this.data.day || !current?.tap || current.demo!==row.demo) { order.status='expired'; return; }
         order.status='paid';
         current.tap();
         this.until=0;
-      }),
-      action('gear','模拟失败','测试中断与重试','失败','fail',() => { order.status='failed'; }),
-      action('snow','取消演示','不会领取奖励','取消','cancel',() => { order.status='cancelled'; }),
+      }),video },
+      action('snow','稍后再来','不会领取奖励','取消','cancel',() => { order.status='cancelled'; }),
     ]};
   }
 
@@ -479,11 +486,11 @@ export class Meta extends Economy {
       note:'振动反馈取决于设备支持' };
     }
     if (tab===1) return { title,sub:'雪道手册',rows:[
-      { icon:'board',title:'弹弓起步',desc:'向下拉紧，松手发射' },
+      { icon:'board',title:'挑战纪录',desc:'首页升级装备，下拉松手发射' },
       { icon:'flag',title:'控制方向',desc:'左右拖动，避开树和岩石' },
       { icon:'snow',title:'空中表演',desc:'冲上跳台，腾空完成特技' },
-      { icon:'rocket',title:'火箭助推',desc:'点击火箭获得瞬间加速' },
-      { icon:'ticket',title:'雪票补充',desc:'每十分钟恢复一张，至十张' },
+      { icon:'rocket',title:'火箭助推',desc:'用晶石解锁，滑行时点击加速' },
+      { icon:'ticket',title:'出发免费',desc:'仅加倍消耗雪票，十分钟恢复一张' },
     ]};
     return { title,sub:'雪湾飞行队 · 1.0.0',rows:[
       action('lock','隐私与条款','本地数据与体验说明','查看','privacy'),

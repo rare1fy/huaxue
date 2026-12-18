@@ -121,6 +121,19 @@ describe('snow bay save and progression', () => {
     expect(m.view('events').rows[0].title).toContain('第1天');
   });
 
+  it('uses a video badge only for eligible rewarded actions', () => {
+    const m=make();
+    const offer=()=>m.view('shop').rows.find(row=>row.title==='免费雪票')!;
+    expect(offer()).toMatchObject({video:true,button:'雪票 +3'});
+    expect(m.view('shop').rows.find(row=>row.title==='蓝冰晶石')?.video).toBeFalsy();
+    m.data.noAds=true;
+    expect(offer()).toMatchObject({video:false,button:'领取'});
+    m.data.noAds=false;
+    m.data.adTickets=3;
+    expect(offer().video).toBeFalsy();
+    expect(offer()).toMatchObject({disabled:true,button:'已领完'});
+  });
+
   it('opens collectible and timed chests, honors cooldowns and ad limits', () => {
     const m=make();
     m.record(RACE);
@@ -143,7 +156,8 @@ describe('snow bay save and progression', () => {
     const m=make();
     tab(m,'shop','礼包');
     expect(click(m,'shop','初航礼盒')).toBe('demo');
-    click(m,'demo','失败');
+    expect(m.view('demo').rows.some(row=>row.button==='失败')).toBe(false);
+    m.failOrder();
     expect(m.data.starter).toBe(false);
     click(m,'demo','重试');
     click(m,'demo','取消');
@@ -151,6 +165,7 @@ describe('snow bay save and progression', () => {
     click(m,'demo','重试');
     const id=m.view('demo').rows[1].id!;
     m.act(id);
+    m.failOrder();
     m.act(id);
     expect(m.data.gems).toBe(45);
     expect(m.data.starter).toBe(true);

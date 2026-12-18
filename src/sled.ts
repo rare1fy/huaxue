@@ -2,6 +2,9 @@ import * as T from 'three';
 import { makeAcnhMat } from './clay';
 import { ground, MIN_POWER, type Ride } from './ride';
 import { Sculpt } from './worldSculpt';
+import { finishSlide } from './raceFx';
+import { gearTier } from './progression';
+import { fitGuard, fitMotors, motors, slings } from './equipment';
 
 export const SLED_NAMES = ['枫糖号', '薄荷糖', '小蜜蜂', '蓝鲸号', '莓果派', '竹叶舟', '星夜号', '焰尾号'] as const;
 // Rails, deck, alternate deck, hardware, front sweep.
@@ -96,8 +99,10 @@ function binding(g: Sculpt, y: number, z: number, color: number) {
 }
 
 /** One draw per sled. Local +Z is the bow and the seat is at y=.27. */
-export function makeSled(id: number): T.Group {
+export function makeSled(id: number, upgrades: readonly number[] = []): T.Group {
   const [rail, plank, accent, trim, sweep] = styles[id] ?? styles[0];
+  const chassis = gearTier(1, upgrades[1] ?? 0);
+  const motor = gearTier(3, upgrades[3] ?? 0);
   const g = new Sculpt();
   const count = id === 5 ? 7 : 5, spacing = .807 / count;
   for (let k = 0; k < count; k++) {
@@ -105,7 +110,7 @@ export function makeSled(id: number): T.Group {
     g.pad(x, .227, -.027, spacing * .463, .043, .595 - .15 * x * x,
       k % 2 ? accent : plank, id === 5 ? .44 : .115, 16);
   }
-  binding(g, .196, .697, id === 1 || id === 4 ? snow : rope);
+  if (!chassis) binding(g, .196, .697, id === 1 || id === 4 ? snow : rope);
   for (const sign of sides) {
     const x = .431 * sign;
     runner(g, x, rail, sweep);
@@ -133,51 +138,96 @@ export function makeSled(id: number): T.Group {
       g.star(sign * .23, .217, -.629, .066, trim);
     } else if (id === 7) {
       g.pad(sign * .468, .306, -.46, .047, .136, .169, trim, .36, 8, sign * .25, -.62);
-      g.pad(sign * .305, .173, -.669, .099, .099, .094, 0x4b4864, .76, 10);
-      g.pad(sign * .305, .173, -.748, .066, .066, .03, trim, .93, 10);
+      g.pad(sign * .464, .288, -.23, .046, .075, .116, accent, .42, 8, sign * .25, -.58);
     }
   }
   for (const z of [-.485, .462]) g.pad(0, .148, z, .44, .046, .062, caramel, .17);
   g.pad(0, .186, -.642, .431, .071, .056, rail, .18, 16);
   g.pad(0, .172, .607, .436, .062, .072, rail, .18, 16);
+  fitGuard(g, chassis, rail, trim);
+  fitMotors(g, motor, rail);
   const group = new T.Group();
   group.name = SLED_NAMES[id] ?? SLED_NAMES[0];
   group.add(carved(g));
   return group;
 }
 
-function posts() {
+// The timber texture and material are shared by every sled and launcher.
+export function disposeSled(sled: T.Group) {
+  sled.removeFromParent();
+  for (const part of sled.children) if (part instanceof T.Mesh) part.geometry.dispose();
+  sled.clear();
+}
+
+function posts(tier: number) {
   const g = new Sculpt();
+  const trim = slings[tier], top = .995 + tier * .046;
   for (const sign of sides) {
     const x = sign * 1.46;
     g.loft(x, 0, 0, [
       [-.1, .15, caramel], [.15, .15, 0x9f502a], [.22, .121, 0xea9956],
-      [.73, .112, 0xca7137], [.81, .149, 0xffbb75], [.95, .146, 0xd86937],
-      [1.01, .121, 0xd66437], [1.02, 0, 0xaf421b],
+      [.73, .112, 0xca7137], [.81, .149, 0xffbb75], [top-.045, .146, trim.post],
+      [top+.015, .121, trim.post], [top+.025, 0, 0xaf421b],
     ], 14, .68);
     g.pad(x, .023, 0, .25, .107, .236, 0xe8f4ff, .98, 14);
-    for (let j = 0; j < 3; j++) g.pad(x, .422 + j * .051, 0, .128, .039, .128, rope, .58);
-    g.pad(x, .674, 0, .143, .11, .143, 0x215788, .62);
-    g.pad(x, .897, 0, .152, .078, .152, 0xff492f, .68);
-    g.pad(x, .995, 0, .163, .092, .163, snow, .94);
-    g.pad(x, .668, .14, .068, .063, .031, 0xffc645, .94, 10);
-    g.star(x, .668, .173, .044, snow);
+    for (let j = 0; j < 3; j++)
+      g.pad(x, .422 + j * .051, 0, .13, .039, .13, tier && j===1 ? trim.cap : rope, .58, 10);
+    g.pad(x, .674, 0, .143, .11, .143, trim.collar, .62);
+    g.pad(x, top-.098, 0, .152, .078, .152, trim.cap, .68);
+    g.pad(x, top, 0, .163, .092, .163, snow, .94);
+    g.pad(x, .668, .14, tier ? .098 : .068, tier ? .094 : .063, .031, 0xffc645, .94, 10);
+    g.star(x, .668, .173, tier ? .068 : .044, snow);
+    if (!tier) continue;
+    g.loft(x,0,0,[
+      [.048,.196,trim.collar],[.115,.214,trim.collar],[.145,.191,0xffc549],
+      [.161,.179,trim.post],[.303,.148,trim.post],[.324,.158,0xffc549],[.355,.116,rope],
+    ],10,.54);
+    g.pad(x, .802, 0, .174, .041, .174, 0xffc245, .62, 10);
+    if (tier >= 2) {
+      g.pad(x, top+.057, 0, .143, .124, .142, trim.collar, .91, 12);
+      g.star(x, top+.067, .133, .113, 0xffcf32);
+      g.pad(x, .313, .15, .079, .063, .033, snow, .88, 8);
+    }
+    if (tier >= 3) {
+      g.pad(x+sign*.184, top+.026, 0, .068, .152, .081, 0xffc746, .6, 10, -sign*.81);
+      g.pad(x+sign*.184, top-.085, 0, .058, .118, .073, snow, .58, 8, -sign*1.01);
+    }
+    if (tier === 4) {
+      g.pad(x,top+.194,0,.102,.074,.104,0xffbc24,.42,10);
+      g.star(x, top+.304, 0, .168, 0xffcb25);
+      g.star(x, top+.304, .042, .083, snow);
+    }
   }
   return carved(g, true);
 }
 
-function sling() {
+function sling(tier: number) {
   const g = new Sculpt();
-  g.pad(0, 0, 0, .051, .5, .027, 0xf9432c, .17, 12);
-  g.pad(.018, 0, .021, .009, .495, .009, 0xffbb42, .28, 8);
+  const trim = slings[tier], w = .051 + tier*.007;
+  g.pad(0, 0, 0, w, .5, .027, trim.rubber, .17, 12);
+  g.pad(.018, 0, .021, .009, .495, .009, trim.thread, .28, 8);
+  if (tier) for (const side of sides) {
+    g.pad(-w*.69, 0, side*.021, .012, .49, .011, trim.thread, .39, 8);
+    g.pad(0, side*.439, 0, w+.008, .046, .041, trim.collar, .28, 8);
+    if (tier>=2) g.pad(side*(w+.012), 0, 0, .019, .487, .022, trim.thread, .39, 8);
+    if (tier>=3) g.pad(0, side*.402, 0, w+.019, .01, .046, 0xffc53b, .32, 8);
+    if (tier===4) g.pad(0, 0, side*.029, .009, .47, .009, trim.cap, .42, 8);
+  }
   return carved(g);
 }
 
-function cradle() {
+function cradle(tier: number) {
   const g = new Sculpt();
-  g.pad(0, 0, 0, .376, .09, .048, 0xac482c, .24);
-  g.pad(0, 0, .04, .29, .068, .02, 0xfc783e, .25);
+  const trim = slings[tier];
+  g.pad(0, 0, 0, .376, .09, .048, tier ? trim.collar : 0xac482c, .24);
+  g.pad(0, 0, .04, .29, .068, .02, tier ? trim.rubber : 0xfc783e, .25);
   for (const sign of sides) g.pad(.317 * sign, 0, .04, .037, .037, .02, rope, 1, 8);
+  if (tier) {
+    g.pad(0,0,.067,.091,.097,.034,0xffbd23,.89,10);
+    g.star(0,0,.103,.067,snow);
+    if (tier >= 2) for (const sign of sides)
+      g.pad(sign*.174,0,.067,.049,.014,.011,trim.thread,.27,8,sign*.48);
+  }
   return carved(g);
 }
 
@@ -185,11 +235,13 @@ function dynamic(count: number, size: number) {
   return new T.BufferAttribute(new Float32Array(count * size), size).setUsage(T.DynamicDrawUsage);
 }
 
-const NOZZLE = .305 * .87, RUNNER = .431 * .87, BACK = .777 * .86;
+const RUNNER = .431 * .87, BACK = .777 * .86;
 // Follow the same rotation centre as the rider. The jets, sparks and ribbons
 // stay attached to the rear crossbar through a full aerial somersault.
 class Tail {
   readonly origin = new T.Vector3();
+  readonly socket = new T.Vector3();
+  tier = 0;
   readonly right = new T.Vector3();
   readonly turn = new T.Euler(0, 0, 0, 'YXZ');
   readonly rotation = new T.Quaternion();
@@ -201,6 +253,11 @@ class Tail {
     this.origin.x += r.x;
     this.origin.y += r.h + .82;
     this.origin.z -= r.s;
+    const motor = motors[this.tier];
+    this.socket.set(0, motor.y - .82, motor.z * .86).applyQuaternion(this.rotation);
+    this.socket.x += r.x;
+    this.socket.y += r.h + .82;
+    this.socket.z -= r.s;
     this.right.set(1, 0, 0).applyQuaternion(this.rotation);
   }
 }
@@ -212,7 +269,7 @@ class Tracks {
   private readonly position = dynamic(TRAIL * 6, 3);
   private readonly color = dynamic(TRAIL * 6, 4);
   private readonly history = Array.from({ length: TRAIL }, () => ({
-    time: 0, x: 0, s: 0, y: 0, z: 0, dx: 0, dy: 0, dz: 0, air: false, boost: false,
+    time: 0, x: 0, s: 0, y: 0, z: 0, dx: 0, dy: 0, dz: 0, air: false, boost: false, ice: false,
   }));
   private readonly geo = new T.BufferGeometry();
   private count = 0;
@@ -241,33 +298,42 @@ class Tracks {
     this.mesh.visible = false;
   }
 
-  update(r: Ride, tail: Tail, lean: boolean) {
+  update(r: Ride, tail: Tail, lean: boolean, finishAge: number) {
+    const finish = r.phase === 'finish', t = finish ? finishAge : 0;
+    const s = r.s + finishSlide(t), clock = r.time + t;
+    const turn = Math.min(1, Math.max(0, (t - .18) / .73));
+    const yaw = finish ? PI * turn * turn * (3 - 2 * turn) : r.yaw;
+    const floor = finish ? ground(s, r.level) : 0;
+    const fall = Math.min(1, t / .43);
+    const clearance = finish ? Math.max(0, r.h - floor) * (1 - fall*fall*(3 - 2*fall)) : 0;
+    const air = finish ? clearance > .09 : r.airborne;
     const last = this.history[this.head];
-    if (!this.count || r.s !== last.s || last.air !== r.airborne) {
+    if (!this.count || s !== last.s || last.air !== air) {
       this.head = (this.head + 1) % TRAIL;
       this.count = Math.min(this.count + 1, TRAIL);
     }
     const a = this.history[this.head];
-    a.x = r.airborne ? tail.origin.x : r.x;
-    a.s = r.s;
-    a.y = r.airborne ? tail.origin.y : r.h;
-    a.z = r.airborne ? tail.origin.z : -r.s;
-    a.dx = r.airborne ? tail.right.x : cos(r.yaw);
-    a.dy = r.airborne ? tail.right.y : 0;
-    a.dz = r.airborne ? tail.right.z : -sin(r.yaw);
-    a.time = r.time;
-    a.air = r.airborne;
-    a.boost = r.boost > 0;
+    a.x = air && !finish ? tail.origin.x : r.x;
+    a.s = s;
+    a.y = finish ? floor + clearance : air ? tail.origin.y : r.h;
+    a.z = air && !finish ? tail.origin.z : -s;
+    a.dx = air && !finish ? tail.right.x : cos(yaw);
+    a.dy = air && !finish ? tail.right.y : 0;
+    a.dz = air && !finish ? tail.right.z : -sin(yaw);
+    a.time = clock;
+    a.air = air;
+    a.boost = !finish && r.boost > 0;
+    a.ice = !finish && r.onIce;
     let vertices = 0;
     const limit = lean ? 30 : TRAIL;
     for (let i = 0; i < Math.min(limit, this.count); i++) {
       const p = this.history[(this.head - i + TRAIL) % TRAIL];
-      const age = r.time - p.time;
-      if (age > 1 || r.s - p.s > 14) break;
-      const alpha = Math.min(1 - age, 1 - i / limit, 1 - (r.s - p.s) / 14);
+      const age = clock - p.time;
+      if (age > 1 || s - p.s > 14) break;
+      const alpha = Math.min(1 - age, 1 - i / limit, 1 - (s - p.s) / 14);
       const wave = p.air ? sin(p.time * 13) * Math.min(.14, age * .86) : 0;
-      const height = p.air ? 0 : .019;
-      const w = p.air ? .093 * alpha : .051;
+      const height = p.air ? 0 : p.ice ? .032 : .019;
+      const w = p.air ? .107 * alpha : p.boost ? .089 * alpha : .051;
       for (const sign of sides) {
         for (let j = -1; j <= 1; j++) {
           const x = sign * (RUNNER + j * w);
@@ -278,6 +344,8 @@ class Tracks {
             const edge = j === 1;
             this.color.setXYZW(vertices, warm ? 1 : edge ? .36 : .01, edge ? .91 : warm ? .23 : .65,
               warm ? edge ? .18 : .042 : 1, alpha * (j ? .39 : .93));
+          } else if (p.ice) {
+            this.color.setXYZW(vertices, j ? .11 : .88, .96, 1, alpha * (j ? .46 : .98));
           } else if (j === 1) {
             this.color.setXYZW(vertices, 1, 1, 1, alpha * .81);
           } else {
@@ -392,10 +460,13 @@ class Spray {
   private rate = 0;
   private plume = 0;
   private wind = 0;
+  private flakes = 0;
+  private ignite = -10;
   private inAir = false;
   private phase: Ride['phase'] = 'ready';
   private coins = 0;
-  private gems = 0;
+  private salute = 0;
+  private perfect = false;
   private chests = 0;
   private tricks = 0;
   private magnet = 0;
@@ -464,11 +535,15 @@ class Spray {
   clear(r: Ride) {
     for (const p of this.pool) p.age = 2;
     this.phase = 'ready';
-    this.coins = r.coins; this.gems = r.gems; this.chests = r.chests; this.tricks = r.tricks;
+    this.coins = r.coins; this.chests = r.chests; this.tricks = r.tricks;
+    this.salute = 0;
+    this.perfect = false;
     this.boost = this.shield = this.magnet = this.pulseAt = 0;
-    this.rate = this.plume = this.wind = 0;
+    this.rate = this.plume = this.wind = this.flakes = 0;
+    this.ignite = -10;
     this.inAir = r.airborne;
     this.mesh.visible = false;
+    this.geo.setDrawRange(0, 0);
     this.ripples.clear();
   }
 
@@ -522,23 +597,71 @@ class Spray {
     this.ripples.pulse(r, strong ? 1.64 : 1.18, false);
   }
 
-  private party(r: Ride) {
-    // Two staggered paper fountains. They fire toward the centre and
-    // decelerate at the crest while the player clears the gate.
-    const count = this.lean ? 72 : 114;
+  private party(r: Ride, stage: number) {
+    // The first jets race through the gate. A wider, higher second shot
+    // rises ahead of the braking sled, followed by a light foil shower.
+    const count = Math.floor((stage === 0 ? 70 : stage === 1 ? 84 : 54) * (this.lean ? .62 : 1));
+    const floor = ground(r.length + (stage ? 6.4 : 0), r.level);
     for (let j = 0; j < count; j++) {
-      const side = j % 2 ? 1 : -1, late = j > count * .56;
-      const p = this.emit(PAPER, r.x + side * (1.87 + random() * .44), r.h + (late ? 2.35 : .66) + random() * .67,
-        -r.s + random() * 2 - 1.36, .71 + random() * .44, .078 + random() * .096, festival[j % festival.length]);
-      p.vx = -side * (1.3 + random() * 3.5);
-      p.vy = (late ? 1.2 : 5.2) + random() * 5;
-      p.vz = random() * 2 - 1;
-      p.gravity = 17;
-      p.age = late ? -.15 - random() * .07 : random() * .12;
+      const side = j % 2 ? -1 : 1;
+      const fall = stage === 2;
+      const x = r.x + side * (fall ? .54 + random() * 1.27 : stage ? 1.68 : 2.21);
+      const s = r.length + (fall ? 5.95 + random() * 2.7 : stage ? 7.18 + random() * 1.26 : 1.1);
+      const y = floor + (fall ? 2.42 + random() * 2.4 : .31 + random() * .44);
+      const hue = j % 5 ? festival[(j + stage) % festival.length] : 0xffdf42;
+      const p = this.emit(fall && j % 4 === 0 ? STAR : PAPER, x, y, -s,
+        (fall ? .91 : stage ? 1.19 : .78) + random() * .39, .076 + random() * .12, hue);
+      p.vx = fall ? .95 * (random() - .5) : -side * (.48 + random() * (stage ? 3.1 : 4.3));
+      p.vy = fall ? .38 - random() : (stage ? 6.42 : 5.8) + random() * 4.61;
+      p.vz = stage ? random() * 1.49 - .54 : -3.81 - random() * 4.2;
+      p.gravity = fall ? 4.58 : stage ? 14.6 : 17.2;
+      p.age = -random() * (fall ? .21 : .086);
       p.angle = random() * PI;
       p.spin = side * (3.1 + random() * 9);
     }
-    this.glints(r, 12, 0xffbc18);
+  }
+
+  private finale(r: Ride, dt: number, age: number) {
+    if (age >= .33 && this.salute === 1) {
+      this.party(r, 1);
+      this.salute++;
+    }
+    if (age >= .91 && this.salute === 2) {
+      this.party(r, 2);
+      this.salute++;
+    }
+    if (age >= .91) return;
+    const slide = finishSlide(age), s = r.length + slide;
+    const floor = ground(s, r.level);
+    if (r.airborne && age < .36 && r.h > floor + .16) return;
+    // Powder fans out from the outer rail at maximum sideways slip.
+    const skid = Math.max(0, sin((age - .14) * PI / .75));
+    this.rate += dt * (38 + 69 * skid) * (this.lean ? .62 : 1);
+    for (; this.rate >= 1; this.rate--) {
+      const side = random() < .5 ? -1 : 1;
+      const p = this.emit(POWDER, r.x + side * (.28 + .28 * random()), floor + .08, -s + random() * .56,
+        .27 + .23 * random(), .091 + (.24 + .16 * skid) * random(), 0xf8fdff);
+      p.vx = side * (.68 + random() * (1.62 + skid * 2.19));
+      p.vy = .81 + random() * (1.1 + skid * 1.83);
+      p.vz = 1.69 * random() - 14 * (1 - age / .91) ** 2;
+      p.gravity = 7.6;
+      p.alpha = .59;
+    }
+  }
+
+  private impact(r: Ride) {
+    this.burst(r, true);
+    const count = this.lean ? 10 : 17;
+    for (let i = 0; i < count; i++) {
+      const a = PI * 2 * i / count;
+      const p = this.emit(i % 3 ? PAPER : STAR, r.x + .27 * cos(a), r.h + .62, -r.s - .34,
+        .35 + random() * .39, .09 + random() * .18, i % 3 ? 0x65b5e2 : 0xff8721);
+      p.vx = cos(a) * (1 + random() * 3.4);
+      p.vy = 2.1 + random() * 3.8;
+      p.vz = sin(a) * 3;
+      p.gravity = 15.5;
+      p.spin = 7.3 * cos(a);
+    }
   }
 
   private events(r: Ride) {
@@ -547,15 +670,27 @@ class Spray {
         this.burst(r, r.speed > 14);
         this.ripples.pulse(r, 1.54, true, false, .04);
       }
-      if (r.airborne !== this.inAir) {
-        if (r.airborne) this.ripples.pulse(r, 1.08, true);
-        else this.burst(r, true);
-      }
       if (r.tricks > this.tricks) {
+        this.perfect = true;
         this.glints(r, 9, 0xffab15);
         this.ripples.pulse(r, 1.48, true, true);
-      } else if (r.coins > this.coins) this.glints(r, 4, 0xffb40d);
-      if (r.gems > this.gems) this.glints(r, 7, 0x03d9ff);
+      }
+      if (r.airborne !== this.inAir) {
+        if (r.airborne) {
+          this.ripples.pulse(r, 1.08, true);
+          const ramp = r.h - ground(r.s, r.level) > 1;
+          for (let j = 0; j < (this.lean ? 9 : 16); j++)
+            this.snow(r, j % 2 ? 1 : -1, ramp ? .95 : .47, true);
+          if (ramp) this.glints(r, 5, 0xffb935);
+        } else {
+          this.burst(r, true);
+          if (this.perfect) {
+            this.ripples.pulse(r, 2.06, false, true, .069);
+            this.glints(r, 7, 0xffcb31);
+          }
+          this.perfect = false;
+        }
+      }
       if (r.chests > this.chests) this.glints(r, 10, 0xff6322);
       if (r.magnet > this.magnet) this.glints(r, 7, 0x17bced);
       if (r.shield > this.shield) {
@@ -563,6 +698,7 @@ class Spray {
         this.glints(r, 10, 0x28d8fa);
       }
       if (r.boost > this.boost) {
+        this.ignite = r.time;
         this.plume = 1;
         this.ripples.pulse(r, 1.76, true, true);
         this.ripples.pulse(r, 1.93, true, false, .075);
@@ -572,36 +708,64 @@ class Spray {
         this.pulseAt = r.time + .49;
       }
     } else if (r.phase !== this.phase) {
-      if (r.phase === 'finish') this.party(r);
-      if (r.phase === 'crash') {
-        this.burst(r, true);
-        this.glints(r, 8, 0xff873b);
+      if (r.phase === 'finish') {
+        this.party(r, 0);
+        this.salute = 1;
       }
+      if (r.phase === 'crash') this.impact(r);
     }
     this.inAir = r.airborne;
     this.phase = r.phase;
     this.boost = r.boost; this.shield = r.shield; this.magnet = r.magnet;
-    this.tricks = r.tricks; this.coins = r.coins; this.gems = r.gems; this.chests = r.chests;
+    this.tricks = r.tricks; this.coins = r.coins; this.chests = r.chests;
   }
 
   private flow(r: Ride, dt: number, tail: Tail) {
     const skid = Math.min(1, Math.abs(r.vx) / 9);
     if (!r.airborne) {
-      this.rate += dt * (16 + r.speed * 1.55 + 38 * skid);
+      this.rate += dt * (16 + r.speed * 1.55 + 38 * skid) * (r.onIce ? .28 : 1);
       for (; this.rate >= 1; this.rate--) {
         for (const side of sides) this.snow(r, side, skid * (side * r.vx < 0 ? 1.15 : .36), false);
       }
+      // A hard carve throws icy glints and a broad skirt of displaced snow
+      // from the outside runner, separating the two edges even at full tilt.
+      if (skid > .34 || r.onIce) {
+        this.flakes += dt * (r.onIce ? 21 : 31 * skid);
+        for (; this.flakes >= 1; this.flakes--) {
+          const side = r.onIce ? (random()<.5 ? 1 : -1) : -Math.sign(r.vx);
+          const glint = r.onIce || random() < .28;
+          const p = this.emit(glint ? STAR : POWDER, r.x + side * .51, r.h + .14,
+            .31 - r.s, .23 + .14 * random(), glint ? .156 : .26 + .14 * random(),
+            glint ? 0x8ae8ff : 0xdaf4ff);
+          p.vx = side * (1.4 + skid * 2.3);
+          p.vy = .86 + random() * 1.96;
+          p.vz = -r.speed * .69;
+          p.gravity = 8.8;
+          p.spin = side * 4;
+          p.alpha = glint ? .96 : .46;
+        }
+      }
     }
     if (r.boost > 0) {
+      const ignition = Math.max(0, 1 - (r.time - this.ignite) / .26);
       this.plume += dt * 94;
       for (; this.plume >= 1; this.plume--) for (const side of sides) {
-        const x = side * NOZZLE;
-        const p = this.emit(EMBER, tail.origin.x + x * tail.right.x, tail.origin.y + x * tail.right.y,
-          tail.origin.z + x * tail.right.z, .1 + random() * .095, .19 + random() * .18, 0xffab2e);
+        const motor = motors[tail.tier], x = side * motor.x * .87;
+        const spark = random() < .076 + .17 * ignition;
+        const p = this.emit(EMBER, tail.socket.x + x * tail.right.x, tail.socket.y + x * tail.right.y,
+          tail.socket.z + x * tail.right.z, .1 + random() * .095, .14 + motor.r + random() * .13 + .1 * ignition, motor.fire);
         p.vx = r.vx * .76 + side * random() * .69;
         p.vy = r.vy * .66 + .05 + random() * .82;
         p.vz = -r.speed * (.56 + random() * .2);
         p.age = random() * .03;
+        if (spark) {
+          p.kind = STAR;
+          p.life = .15 + .13 * random();
+          p.size = .125 + .086 * random();
+          p.vx += side * (1.21 + .97 * random());
+          p.vy += .56 + random() * 1.44;
+          p.spin = side * 4.9;
+        }
       }
     }
     // Peripheral air streaks, outside the player's line of sight.
@@ -637,12 +801,13 @@ class Spray {
     }
   }
 
-  update(r: Ride, dt: number, tail: Tail, lean: boolean) {
+  update(r: Ride, dt: number, tail: Tail, lean: boolean, finishAge: number) {
     this.lean = lean;
     if (dt > 0) {
       this.advance(dt);
       this.events(r);
       if (r.phase === 'run') this.flow(r, lean ? dt * .61 : dt, tail);
+      if (r.phase === 'finish') this.finale(r, dt, finishAge);
     }
     this.ripples.update(r, dt);
     let i = 0;
@@ -654,7 +819,8 @@ class Spray {
       if (p.kind === POWDER) size *= 1 + .63 * t;
       if (p.kind === EMBER) {
         size *= 1 - .88 * t;
-        c.setRGB(1, .81 * (1 - t) ** 3 + .04, .23 * (1 - t) ** 5);
+        if (tail.tier >= 3) c.setRGB(.12 + .48*(1-t)**4, .16 + .84*(1-t)**2, 1);
+        else c.setRGB(1, .81 * (1 - t) ** 3 + .04, .23 * (1 - t) ** 5);
         alpha *= .6;
       }
       if (p.kind === STAR) {
@@ -674,41 +840,63 @@ class Spray {
   }
 }
 
-function jets() {
+function jets(tier: number) {
   const g = new Sculpt();
+  const { x: mount, fire, tip, lip } = motors[tier];
+  const core = tier > 2 ? 0xc8ffff : 0xfffa9b;
   for (const sign of sides) {
     const start = g.points.length;
-    const x = sign * NOZZLE;
+    const x = sign * mount * .87;
+    if (tier === 0) {
+      // Disposable cartridge: mounted only during the consumable burst.
+      g.loft(x,0,0,[[-.163,0,0x424968],[-.113,.098,0x5d6485],
+        [-.059,.097,0x252e50],[-.036,.108,lip],[.018,.091,lip],[.021,0,snow]],10);
+    }
     g.loft(x, 0, 0, [
-      [0, 0, snow], [.082, .072, snow], [.197, .106, 0xfffa9b],
-      [.38, .088, 0xffcb12], [.51, .058, 0xff8631],
-      [.78, .039, 0xff5c1c], [1.08, 0, 0xff480f],
+      [0, 0, snow], [.082, .072, snow], [.197, .091 + .01*tier, core],
+      [.38, .088, tier>2?0x7ef5ff:0xffcb12], [.51, .058, fire],
+      [.78, .039, fire], [1.08, 0, tip],
     ], 9, 1, 1, (p, a, j) => {
       p[0] += j * j * .0016 * sign;
       p[2] += .011 * sin(3 * a + j);
     });
     g.rotate(start, x, 0, 0, PI / 2, 0, 0);
+    if (!tier) continue;
+    // A shorter flame tongue on the outside, with a brighter root.
+    const jet = g.points.length;
+    g.loft(x, 0, 0, [[.12, 0, snow], [.24, .059, core],
+      [.38, .038, fire], [.68, 0, tip]], 7, 1, 1,
+      (p, _a, j) => { p[0] += sign * (.04 + .046*j); p[2] -= .026*j; });
+    if (tier >= 3) {
+      g.loft(x, 0, 0, [[.19,0,snow],[.34,.052,core],[.48,.04,fire],[.87,0,tip]],7,1,1,
+        (p,_a,j) => { p[0] -= sign * (.044 + .024*j); p[2] -= .012*j; });
+    }
+    g.rotate(jet, x, 0, 0, PI / 2, 0, 0);
   }
-  return new T.Mesh(g.geometry(), new T.MeshBasicMaterial({ vertexColors: true, toneMapped: false }));
+  return g.geometry();
 }
 
 export class Effects {
   private readonly launcher = new T.Group();
-  private readonly bands = [sling(), sling()];
-  private readonly pad = cradle();
+  private slingTier = 0;
+  private poles = posts(0);
+  private band = sling(0);
+  private readonly bands = [this.band, this.band.clone()];
+  private pad = cradle(0);
   private readonly markers: T.InstancedMesh;
   private readonly tracks = new Tracks();
   private readonly spray = new Spray();
-  private readonly flames = jets();
+  private readonly flames = new T.Mesh(jets(0), new T.MeshBasicMaterial({ vertexColors: true, toneMapped: false }));
   private readonly tail = new Tail();
   private readonly place = new T.Object3D();
   private readonly stem = new T.Vector3(0, 1, 0);
   private readonly delta = new T.Vector3();
   private previous?: Ride;
+  private finishAge = 0;
   private tick = 0;
 
   constructor(scene: T.Scene) {
-    this.launcher.add(posts(), ...this.bands, this.pad);
+    this.launcher.add(this.poles, ...this.bands, this.pad);
     const g = new Sculpt();
     g.pad(0, 0, 0, .116, .061, .133, snow, 1, 9);
     this.markers = new T.InstancedMesh(g.geometry(), new T.MeshBasicMaterial({ color: 0x00b8d3 }), 15);
@@ -718,6 +906,28 @@ export class Effects {
     this.launcher.visible = this.markers.visible = this.flames.visible = false;
     this.tracks.clear();
     this.spray.mesh.visible = this.spray.ripples.mesh.visible = false;
+  }
+
+  private equip(r: Ride) {
+    const launcher = gearTier(0, r.upgrades[0] ?? 0);
+    const boost = gearTier(3, r.upgrades[3] ?? 0);
+    if (launcher !== this.slingTier) {
+      this.slingTier = launcher;
+      this.launcher.clear();
+      this.poles.geometry.dispose();
+      this.pad.geometry.dispose();
+      this.band.geometry.dispose(); // Both straps share the same geometry.
+      this.poles = posts(launcher);
+      this.pad = cradle(launcher);
+      this.band = this.bands[0] = sling(launcher);
+      this.bands[1] = this.band.clone();
+      this.launcher.add(this.poles, ...this.bands, this.pad);
+    }
+    if (boost !== this.tail.tier) {
+      this.tail.tier = boost;
+      this.flames.geometry.dispose();
+      this.flames.geometry = jets(boost);
+    }
   }
 
   private pull(x: number, y: number, z: number, yaw = 0) {
@@ -730,6 +940,7 @@ export class Effects {
       end.sub(start);
       start.addScaledVector(end, .5);
       band.scale.y = end.length();
+      band.scale.x = band.scale.z = Math.max(.77, 1.14 - .132*band.scale.y);
       band.quaternion.setFromUnitVectors(this.stem, end.normalize());
     }
   }
@@ -760,18 +971,46 @@ export class Effects {
     this.markers.instanceMatrix.needsUpdate = true;
   }
 
-  update(r: Ride, dt: number, power: number, aim: number, ready: boolean, active: boolean, lean = false): void {
+  // Short test pulse when a new component seats. Reuse the racing jets
+  // and the actual board transform, independent of simulation time.
+  showUpgrade(index: number, age: number, yaw: number) {
+    const t = age - 1.02;
+    if (t < 0 || t >= .48) return;
+    if (index === 0) {
+      this.launcher.scale.y += .09 * Math.sin(22*t) * Math.exp(-7*t);
+    } else if (index === 3 && this.tail.tier > 0) {
+      const motor = motors[this.tail.tier];
+      this.flames.visible = true;
+      this.flames.position.set(-motor.z*.86*sin(yaw), motor.y, -motor.z*.86*cos(yaw));
+      this.flames.rotation.set(0, yaw+PI, 0);
+      this.flames.scale.z = Math.max(.01, sin(PI*t/.48)) * (.65 + .09*cos(t*62));
+    }
+  }
+
+  update(r: Ride, dt: number, power: number, aim: number, ready: boolean, active: boolean, lean = false,
+      finishAge?: number, home = false, homeWidth = 1, homeMix = home ? 1 : 0, reveal = 1): void {
     this.tick += dt;
-    this.launcher.visible = ready || active && r.s < 8;
+    if (home || ready || active) this.equip(r);
+    this.launcher.visible = reveal > .001 && (home || ready || active && r.s < 8);
+    this.launcher.position.z = homeMix ? -.30 * homeMix : 0;
+    this.launcher.position.y = -.77 * (1 - reveal);
+    this.launcher.scale.set(1 + (homeWidth - 1) * homeMix, .6 + .4 * reveal, 1);
     this.markers.visible = ready && power >= MIN_POWER;
     if (active) this.tail.update(r);
     this.flames.visible = active && r.phase === 'run' && r.boost > 0;
     if (this.flames.visible) {
-      this.flames.position.copy(this.tail.origin);
+      this.flames.position.copy(this.tail.socket);
       this.flames.quaternion.copy(this.tail.rotation);
-      this.flames.scale.z = (1.08 + .16 * sin(49 * r.time) + .13 * sin(72 * r.time)) * Math.min(1, r.boost * 6);
+      const length = .83 + this.tail.tier*.126;
+      this.flames.scale.z = (length + .16 * sin(49 * r.time) + .13 * sin(72 * r.time)) * Math.min(1, r.boost * 6);
     }
-    if (ready) {
+    if (homeMix > 0) {
+      // Behind the bow-facing lobby sled. The race starts facing the
+      // opposite way, so restore the support plane before the next pull.
+      const turn = 1 - homeMix;
+      const sweep = Math.sin(turn * Math.PI);
+      this.pull(.172 * homeMix + .67 * sweep, .225, -.348 * homeMix + BACK * turn, -.26 * homeMix - .56 * sweep);
+    } else if (ready) {
       const yaw = -aim * .39;
       this.pull(-aim * power * .70 + BACK * sin(yaw), .222, power * 1.35 + BACK * cos(yaw), yaw);
       if (this.markers.visible) this.predict(r, power, aim);
@@ -784,9 +1023,10 @@ export class Effects {
       this.spray.clear(r);
     }
     this.previous = r;
+    this.finishAge = r.phase === 'finish' ? finishAge ?? this.finishAge + dt : 0;
     if (active) {
-      this.tracks.update(r, this.tail, lean);
-      this.spray.update(r, Math.min(dt, .075), this.tail, lean);
+      this.tracks.update(r, this.tail, lean, this.finishAge);
+      this.spray.update(r, Math.min(dt, .075), this.tail, lean, this.finishAge);
     } else {
       this.tracks.mesh.visible = this.spray.mesh.visible = this.spray.ripples.mesh.visible = false;
     }

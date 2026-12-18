@@ -2,7 +2,8 @@ import { animalReady } from './animals'
 import { Game, HEROES, HERO_IDS } from './game'
 import { bootPicture, type BootState } from './boot'
 import { Meta } from './meta'
-import { Ride, ground } from './ride'
+import { Ride, ground, levelLength, METRES } from './ride'
+import { gearLevel, upgradePrice } from './progression'
 import { SLED_NAMES } from './sled'
 import logo from './assets/logo.webp'
 
@@ -11,17 +12,23 @@ type Card = { boot?:BootState, group:string, name:string, setup:Setup, number:st
 const monday = new Date(2026,11,14,12).getTime()
 const day = 86400000
 const sequence = (n:number) => Array.from({length:n},(_,i)=>i)
+const courseMetres = (level:number) => Math.floor(levelLength(level)*METRES)
 
 // A fixed local week keeps the calendar, cooldowns and expiring orders reproducible.
 // Never dispatch Game.act, fire or update. Only the in-memory example economy changes.
 function example(item:Card) {
   const g = new Game()
+  g.preview=true
   g.meta = new Meta(undefined,monday)
   g.d = g.meta.data
   g.home()
   g.t = 2.46
   item.setup(g)
   g.panelAge = g.age = 2
+  if(g.mode==='outcome')g.age=g.ride.phase==='finish'?1.17:.46
+  // The gallery renders a single frame. Sample messages after they have faded in.
+  if(g.toastUntil>g.t)g.toastUntil-=.34
+  if(g.noticeUntil>g.t)g.noticeUntil-=.34
   return g
 }
 
@@ -38,28 +45,34 @@ function tap(g:Game,id:string) {
 }
 
 function run(g:Game,s=16,level=1) {
-  g.d.level=level
-  g.ride = new Ride(level,g.d.upgrades)
+  g.d.level=Math.max(level,g.d.level)
+  g.ride = new Ride(level,g.d.upgrades,g.double)
+  g.previous=g.target
+  g.lastRun=g.d.lastDistance[level]||0
+  g.d.tickets-=g.ticketCost
+  if(g.double)g.d.doubles--
+  g.double=false
   g.setMode('run')
   const r = g.ride
   r.launch(1,0)
   r.s=s
-  r.time=s/22
+  r.time=s/r.launchSpeed
   r.coins=Math.floor(s/4)
   r.h=ground(s,level)
-  r.speed=24
-  g.d.tickets--
   for (const item of r.items) {
     if (item.s<s && item.kind!=='ramp' && item.kind!=='tree' && item.kind!=='rock') item.taken=true
   }
 }
 
 function end(g:Game,phase:'crash'|'stop'|'finish',mode:'outcome'|'rescue'|'result') {
-  run(g,phase==='crash'?31.2:phase==='stop'?137:g.ride.length)
+  const obstacle=g.ride.items.find(i=>i.kind==='rock'||i.kind==='tree')!
+  const impact=obstacle.s-(obstacle.kind==='rock'?1.35:.95)
+  const s=phase==='crash'?impact:phase==='stop'?137:g.ride.length
+  run(g,s)
   const r=g.ride
   r.phase=phase
   r.speed=0
-  if (phase==='crash') r.x=r.items.find(i=>i.kind==='rock'||i.kind==='tree')!.x
+  if (phase==='crash') r.x=obstacle.x
   else {
     r.airtime=2.8
     r.tricks=2
@@ -68,9 +81,17 @@ function end(g:Game,phase:'crash'|'stop'|'finish',mode:'outcome'|'rescue'|'resul
   }
   g.setMode(mode)
   if (mode==='result') {
-    g.newRecord=phase==='finish'
+    g.newRecord=r.distance>g.previous
     g.meta.record(g.summary())
   }
+}
+
+function equip(g:Game,ranks:number[],sled=0,coins=3680) {
+  g.d.upgrades=ranks
+  g.d.coins=coins
+  g.d.sled=sled
+  if(sled)g.d.sleds=[0,sled]
+  g.home()
 }
 
 function catalogue() {
@@ -92,21 +113,23 @@ function catalogue() {
   add('初次抵达')
   add('老玩家回到雪湾',g=>{
     Object.assign(g.d,{level:7,coins:3680,gems:540,runs:13,tickets:6,hero:1,heroes:[0,1],reminders:false})
-    g.home()
+    g.d.best[7]=1275
+    g.d.lastDistance[7]=1123
+    equip(g,[13,10,8,3],2)
   })
   sheet('雪道选择 · 初次解锁','routes')
   sheet('雪道选择 · 中间页','routes',0,g=>{
     g.d.level=9
     g.stage=3
-    g.d.best={4:252,5:282,6:294}
+    g.d.best={4:courseMetres(4),5:courseMetres(5),6:courseMetres(6)}
   })
-  sheet('雪道选择 · 最后一页','routes',0,g=>{g.d.level=8;g.stage=6;g.d.best={7:360,8:119}})
-  add('起点 · 等待下拉',g=>g.ready())
+  sheet('雪道选择 · 最后一页','routes',0,g=>{g.d.level=8;g.stage=6;g.d.best={7:courseMetres(7),8:119}})
+  add('起点 · 免费出发',g=>g.ready())
   add('拉弓 · 调整方向',g=>{g.ready();g.aim=-.64;g.power=.62})
-  add('满蓄力 · 三张雪票与双火箭',g=>{g.double=true;g.stake=3;g.ready();g.power=1})
+  add('满蓄力 · 两张雪票与双火箭',g=>{g.d.upgrades[3]=1;g.double=true;g.stake=3;g.ready();g.power=1})
   add('蓄力不足 · 发射取消',g=>{g.ready();g.say('再向下拉一点，松开发射')})
-  add('雪票耗尽 · 等待恢复',g=>{g.d.tickets=0;g.meta.refresh(monday+320000);g.ready()})
-  add('多倍投入 · 雪票不足',g=>{g.d.tickets=2;g.stake=3;g.ready();g.show('empty')})
+  add('零张雪票 · 仍可免费出发',g=>{g.d.tickets=0;g.meta.refresh(monday+320000);g.ready()})
+  add('三倍收益 · 雪票不足',g=>{g.d.tickets=1;g.stake=3;g.ready()})
 
   group='滑行与特技'
   add('滑行 · 晴雪湾',g=>run(g,14))
@@ -121,11 +144,17 @@ function catalogue() {
   })
   add('落地 · 滞空奖励',g=>{run(g,59);g.ride.airtime=1.2;g.pop('腾空 1.2 秒')})
   add('磁铁吸附',g=>{run(g,25);g.ride.magnet=4.7;g.pop('磁铁吸附')})
-  add('火箭助推',g=>{run(g,73);g.ride.rockets=2;g.ride.rocket()})
-  add('火箭已用完',g=>{run(g,104);g.ride.rockets=0;g.say('火箭已用完')})
+  add('双火箭 · 第一次助推',g=>{
+    g.d.upgrades[3]=1
+    g.double=true
+    run(g,73)
+    g.ride.rocket()
+    g.impulse.rocket=g.t-.24
+  })
+  add('火箭已用完',g=>{g.d.upgrades[3]=1;run(g,104);g.ride.rockets=0;g.say('火箭已用完')})
   add('雪道宝箱',g=>{run(g,158);g.ride.chests=1;g.pop('雪箱  +1')})
-  add('个人纪录旗',g=>{run(g,108);g.d.best[1]=135})
-  add('冲刺 · 终点门',g=>run(g,170))
+  add('个人纪录旗',g=>{g.d.best[1]=135*METRES;run(g,108)})
+  add('冲刺 · 终点门',g=>{equip(g,[20,20,14,4]);run(g,g.ride.length-22)})
   add('暂停',g=>{run(g);g.show('pause')})
   add('暂停 · 局内设置',g=>{run(g);g.show('pause');g.show('settings')})
   add('离开雪道 · 确认',g=>{run(g);g.show('pause');g.show('quit')})
@@ -135,14 +164,18 @@ function catalogue() {
   add('减速滑停',g=>end(g,'stop','outcome'))
   add('越过终点',g=>end(g,'finish','outcome'))
   add('碰撞 · 等待救援',g=>end(g,'crash','rescue'))
-  add('滑停 · 免广告救援',g=>{end(g,'stop','rescue');g.d.noAds=true})
-  add('救援 · 奖励体验',g=>{end(g,'crash','rescue');g.requested='revive';g.show('ad')})
+  add('碰撞 · 免广告救援',g=>{end(g,'crash','rescue');g.d.noAds=true})
+  add('救援 · 确认领取',g=>{end(g,'crash','rescue');g.requested='revive';g.show('ad')})
   add('原地救援 · 保护期',g=>{end(g,'crash','rescue');g.ride.revive();g.setMode('run')})
-  add('结算 · 碰撞未完成',g=>end(g,'crash','result'))
-  add('结算 · 滑停未完成',g=>end(g,'stop','result'))
+  add('结算 · 碰撞未完成',g=>{g.d.best[1]=1150;end(g,'crash','result')})
+  add('滑停 · 刷新个人纪录',g=>{
+    g.d.best[1]=485
+    g.d.lastDistance[1]=462
+    end(g,'stop','result')
+  })
   add('结算 · 首次通关',g=>end(g,'finish','result'))
-  add('结算 · 重玩已通关雪道',g=>{end(g,'finish','result');g.newRecord=false;g.d.level=6})
-  add('三倍金币 · 奖励体验',g=>{end(g,'finish','result');g.requested='triple';g.show('ad')})
+  add('结算 · 重玩已通关雪道',g=>{g.d.level=6;g.d.best[1]=courseMetres(1);end(g,'finish','result')})
+  add('三倍金币 · 确认领取',g=>{end(g,'finish','result');g.requested='triple';g.show('ad')})
   add('三倍金币 · 已到账',g=>{g.bonus=3;end(g,'finish','result');g.say('额外金币  +'+g.summary().coins/3*2)})
 
   group='角色'
@@ -168,12 +201,12 @@ function catalogue() {
     g.yaw=1.54
   }))
   sheet('雪具工坊 · 初始','upgrades')
-  sheet('雪具工坊 · 升级中','upgrades',0,g=>{g.d.upgrades=[7,12,5,4];g.d.coins=1080})
-  sheet('雪具工坊 · 满级','upgrades',0,g=>g.d.upgrades=[20,20,20,20])
+  add('雪具工坊 · 升级中',g=>{equip(g,[7,12,5,4],0,1080);panel(g,'upgrades')})
+  add('雪具工坊 · 火箭满级',g=>{equip(g,[21,25,20,10],7,18750);panel(g,'upgrades')})
   sheet('升级 · 金币不足','short',0,g=>{g.d.coins=15;g.d.upgrades[0]=3})
   sheet('升级 · 晶石不足','funds',0,g=>{g.d.coins=g.d.gems=0})
-  sheet('免费升级 · 奖励体验','ad',0,g=>g.requested='rankUp')
-  sheet('每五级 · 进阶奖励','rank',0,g=>{g.stage=1;g.d.upgrades[1]=5})
+  sheet('免费升级 · 确认领取','ad',0,g=>g.requested='rankUp')
+  add('工坊进阶 · 雪橇 Lv.6',g=>{equip(g,[4,5,3,1]);panel(g,'upgrades');g.stage=1;panel(g,'rank')})
 
   group='任务与奖章'
   const progress = {runs:6,wins:4,distance:1024,tricks:4,coins:859,tickets:9,airtime:10}
@@ -225,7 +258,7 @@ function catalogue() {
   sheet('码头补给 · 冷却中','boxes',0,g=>g.d.chestAt=monday+3820000)
   sheet('加赠雪箱 · 机会用完','boxes',0,g=>g.d.adChests=2)
   sheet('加赠雪箱 · 广告确认','boxes',0,g=>tap(g,'promo'))
-  ;['宝石','雪票','双火箭'].forEach((gift,i)=>sheet('开箱奖励 · '+gift,'boxes',0,g=>{
+  ;['晶石','雪票','双火箭'].forEach((gift,i)=>sheet('开箱奖励 · '+gift,'boxes',0,g=>{
     g.d.chests=1
     g.d.opened=i
     tap(g,'slope')
@@ -250,7 +283,7 @@ function catalogue() {
   group='储蓄罐'
   sheet('储蓄 · 积攒中','events',2,g=>g.d.bank=135)
   sheet('储蓄 · 满罐','events',2,g=>g.d.bank=300)
-  sheet('储蓄 · 宝石不足','events',2,g=>{g.d.bank=300;g.d.gems=0;tap(g,'cash')})
+  sheet('储蓄 · 晶石不足','events',2,g=>{g.d.bank=300;g.d.gems=0;tap(g,'cash')})
   sheet('储蓄 · 开罐并扩容','events',2,g=>{g.d.bank=300;tap(g,'cash')})
   sheet('储蓄 · 最大容量','events',2,g=>{g.d.bankLevel=7;g.d.bank=1000})
   sheet('储蓄说明','bankGuide')
@@ -259,7 +292,7 @@ function catalogue() {
   sheet('补给 · 雪票已满','shop')
   sheet('补给 · 雪票恢复中','shop',0,g=>{g.d.tickets=3;g.meta.refresh(monday+180000)})
   sheet('补给 · 兑换成功','shop',0,g=>tap(g,'金币袋'))
-  sheet('补给 · 宝石不足','shop',0,g=>{g.d.gems=1;tap(g,'金币袋')})
+  sheet('补给 · 晶石不足','shop',0,g=>{g.d.gems=1;tap(g,'金币袋')})
   sheet('补给 · 免费次数用完','shop',0,g=>g.d.adTickets=3)
   sheet('礼包 · 初航礼盒','shop',1)
   sheet('礼包 · 雪坡救援开放','shop',1,g=>{g.d.starter=true;g.d.failures=2})
@@ -280,7 +313,7 @@ function catalogue() {
   for (const [label,key] of [['购买','gem'],['广告','ad']]) {
     add(label+' · 待确认',g=>demo(g,key))
     add(label+' · 成功',g=>{demo(g,key);tap(g,'confirm')})
-    add(label+' · 失败可重试',g=>{demo(g,key);tap(g,'fail')})
+    add(label+' · 失败可重试',g=>{demo(g,key);g.meta.failOrder()})
     add(label+' · 已取消',g=>{demo(g,key);tap(g,'cancel')})
     add(label+' · 跨日过期',g=>{demo(g,key);g.meta.refresh(monday+day);tap(g,'confirm')})
   }
@@ -296,7 +329,9 @@ function catalogue() {
   sheet('评分 · 已选择','rating',0,g=>tap(g,'star5'))
   add('本机存档失败提示',g=>g.say('未能保存，进度仅在本次有效'))
   group='启动与恢复'
-  for(const [name,boot] of [['准备雪橇','loading'],['加载失败与重试','error'],['图形中断与恢复','lost']] as const){
+  add('准备雪橇 · 标题入场',g=>g.opening=.56)
+  add('准备雪橇 · 雪湾集合',g=>g.opening=1.03)
+  for(const [name,boot] of [['加载失败与重试','error'],['图形中断与恢复','lost']] as const){
     add(name)
     cards[cards.length-1].boot=boot
   }
@@ -311,6 +346,61 @@ function catalogue() {
   add('企鹅 · 挥手正面',pose(0,true))
   add('企鹅 · 抬翅侧面',pose(-1.07,true))
   add('企鹅 · 展翅背面',pose(Math.PI,true))
+
+  // Append new states so existing review numbers stay stable across releases.
+  group='大厅与出发'
+  add('双倍收益 · 一张雪票',g=>{g.d.upgrades[3]=1;g.stake=2;g.ready()})
+  add('三倍收益 · 两张雪票与双火箭',g=>{
+    g.d.upgrades[3]=2
+    g.double=true
+    g.stake=3
+    g.ready()
+  })
+  add('双火箭耗尽 · 前往补给',g=>{g.d.upgrades[3]=1;g.d.doubles=0;g.ready()})
+  group='滑行与特技'
+  add('越过个人纪录旗',g=>{
+    g.d.best[1]=135*METRES
+    run(g,139)
+    g.passedAt=g.t-.35
+  })
+  group='救援与结算'
+  add('滑停 · 未刷新纪录',g=>{
+    g.d.best[1]=712
+    g.d.lastDistance[1]=601
+    end(g,'stop','result')
+  })
+
+  group='装备进阶'
+  add('换装前 · 三项 Lv.5',g=>equip(g,[4,4,4,0]))
+  add('换装后 · 三项 Lv.6',g=>equip(g,[5,5,5,0]))
+  add('余额不足 · 仅收益升级变灰',g=>equip(g,[5,5,5,1],0,upgradePrice(0,5)))
+  add('余额不足 · 三项升级变灰',g=>{equip(g,[5,5,5,1],0,0);g.d.gems=0})
+  // The replacement part is visible after the swap. Sample the rocket earlier
+  // in its camera orbit to show the exhaust while the nozzle is still in view.
+  const showcase=(name:string,slot:number,ranks:number[],sled=0)=>{
+    add(name+' · Lv.'+gearLevel(slot,ranks[slot]),g=>{
+      equip(g,ranks,sled)
+      g.showcase=slot
+      g.showAge=slot===3?1.29:1.43
+    })
+  }
+  showcase('弹弓换装',0,[5,4,4,0])
+  showcase('雪橇换装',1,[5,5,4,0])
+  showcase('收益提升',2,[5,5,5,0])
+  showcase('火箭解锁',3,[5,5,5,1])
+  showcase(SLED_NAMES[1],1,[5,5,5,1],1)
+  showcase(SLED_NAMES[3],1,[10,10,10,2],3)
+  showcase(SLED_NAMES[6],1,[15,15,15,3],6)
+  showcase(SLED_NAMES[7],1,[20,20,20,4],7)
+  showcase('高阶弹弓',0,[20,20,20,4],7)
+  showcase('火箭满级',3,[20,20,20,10],7)
+  add('火箭满级 · 大厅',g=>equip(g,[25,25,25,10],7,24680))
+  add('火箭满级 · 雪道助推',g=>{
+    equip(g,[25,25,25,10],7)
+    run(g,90)
+    g.ride.rocket()
+    g.impulse.rocket=g.t-.24
+  })
   return cards
 }
 
@@ -436,7 +526,11 @@ export async function gallery(paint:(g:Game)=>HTMLCanvasElement):Promise<void> {
   const slide=el('.slide'), preview=el<HTMLImageElement>('.slide img')
   const scratch=document.createElement('canvas')
   const ctx=scratch.getContext('2d')!
-  let active=location.hash==='#design/penguin'?'企鹅动作':groups[0], selected=0, visible:Card[]=[]
+  const links:Record<string,string>={
+    '#design/penguin':'企鹅动作','#design/start':'启动与恢复','#design/finish':'救援与结算',
+    '#design/ride':'滑行与特技','#design/gear':'装备进阶',
+  }
+  let active=links[location.hash]||groups[0], selected=0, visible:Card[]=[]
   const warmed=new Set<number>()
   const nextFrame=()=>new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()))
   const fontReady=Promise.all([document.fonts.load('700 18px Round','雪湾'),document.fonts.load('700 18px Latin','123')])

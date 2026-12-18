@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Game, type Mode } from '../src/game';
 import { MAX_TICKETS } from '../src/meta';
-import { HALF_WIDTH, MIN_POWER } from '../src/ride';
+import { gearLevel, upgradePrice } from '../src/progression';
+import { ground, HALF_WIDTH, MIN_POWER } from '../src/ride';
 
 // Keep Game, Ride and Meta real. Only the device, audio and clock are substitutes.
 const storage = vi.hoisted(() => ({ raw: undefined as string | undefined }));
@@ -32,6 +33,20 @@ function runUntil(game: Game, mode: Mode) {
   expect(game.mode).toBe(mode);
 }
 
+function crossFinish(game: Game) {
+  expect(game.mode).toBe('run');
+  const r = game.ride;
+  r.s = r.length - .04;
+  r.h = ground(r.s, r.level);
+  const runs = game.d.runs;
+  runUntil(game, 'outcome');
+  expect(r.phase).toBe('finish');
+  expect(r.s).toBe(r.length);
+  expect(game.d.runs).toBe(runs);
+  runUntil(game, 'result');
+  expect(game.d.runs).toBe(runs + 1);
+}
+
 function tapRow(game: Game, icon: string) {
   const row = game.sheet().rows.find(row => row.icon === icon && row.id && !row.disabled);
   expect(row?.id, game.panel + ' / ' + icon).toBeTruthy();
@@ -39,8 +54,30 @@ function tapRow(game: Game, icon: string) {
 }
 
 describe('launch, interruption and recovery', () => {
-  it('charges the chosen tickets and double rocket only on the first valid release', () => {
+  it('can launch for free without tickets or rocket ownership', () => {
     const g = new Game();
+    g.d.tickets = 0;
+    const doubles = g.d.doubles;
+    g.act('go');
+    expect(g.panel).toBe('');
+    expect(g.stake).toBe(1);
+    g.act('double');
+    expect(g.double).toBe(false);
+    expect(g.panel).toBe('upgrades');
+    g.act('back');
+    fire(g);
+    expect(g.mode).toBe('run');
+    expect(g.ride.rockets).toBe(0);
+    g.act('rocket');
+    expect(g.ride.boost).toBe(0);
+    expect(g.d.doubles).toBe(doubles);
+    expect(g.d.tickets).toBe(0);
+    expect(g.summary().tickets).toBe(0);
+  });
+
+  it('charges only the extra multipliers and double rocket on the first valid release', () => {
+    const g = new Game();
+    g.d.upgrades[3] = 1;
     g.act('go');
     g.act('more');
     g.act('more');
@@ -54,11 +91,11 @@ describe('launch, interruption and recovery', () => {
     fire(g);
     fire(g);
     expect(g.ride.rockets).toBe(2);
-    expect(g.d.tickets).toBe(MAX_TICKETS - 3);
+    expect(g.d.tickets).toBe(MAX_TICKETS - 2);
     expect(g.d.doubles).toBe(0);
     expect(g.mode).toBe('run');
     const restored = new Game();
-    expect(restored.d.tickets).toBe(MAX_TICKETS - 3);
+    expect(restored.d.tickets).toBe(MAX_TICKETS - 2);
     expect(restored.d.doubles).toBe(0);
     expect(restored.d.runs).toBe(0);
   });
@@ -67,6 +104,7 @@ describe('launch, interruption and recovery', () => {
     const g = new Game();
     g.d.tickets = 1;
     g.act('go');
+    g.act('more');
     g.act('more');
     fire(g);
     expect(g.panel).toBe('empty');
@@ -87,6 +125,8 @@ describe('launch, interruption and recovery', () => {
     const g = new Game();
     g.d.tickets = 0;
     g.act('go');
+    g.act('more');
+    fire(g);
     g.update(.01);
     expect(g.panel).toBe('empty');
     vi.setSystemTime(start + g.meta.waitSeconds * 1000);
@@ -95,11 +135,13 @@ describe('launch, interruption and recovery', () => {
     expect(g.d.tickets).toBe(1);
     fire(g);
     expect(g.mode).toBe('run');
+    expect(g.d.tickets).toBe(0);
   });
 
   it('freezes physics while paused or backgrounded and never refunds an abandoned run', () => {
     const g = new Game();
     g.act('go');
+    g.act('more');
     fire(g);
     g.update(.2);
     const at = g.ride.s;
@@ -131,11 +173,12 @@ describe('launch, interruption and recovery', () => {
   it('keeps hard steering in bounds and permits a single rescue before the next crash', () => {
     const g = new Game();
     g.act('go');
+    g.act('more');
     fire(g);
     // Place two obstacles at the edge, separated by more than the rescue shield's range.
     const x = HALF_WIDTH - .6;
     g.ride.items.length = 0;
-    g.ride.items.push({ kind: 'tree', s: 30, x, taken: false }, { kind: 'rock', s: 106, x, taken: false });
+    g.ride.items.push({ kind: 'tree', s: 30, x, taken: false }, { kind: 'rock', s: 60, x, taken: false });
     g.steer = 1;
     runUntil(g, 'rescue');
     expect(g.ride.x).toBeLessThan(HALF_WIDTH);
@@ -153,42 +196,124 @@ describe('launch, interruption and recovery', () => {
     expect(g.ride.shield).toBeGreaterThan(0);
     runUntil(g, 'result');
     expect(g.ride.phase).toBe('crash');
-    expect(g.ride.s).toBeGreaterThan(100);
+    expect(g.ride.s).toBeGreaterThan(58);
     expect(g.d.tickets).toBe(MAX_TICKETS - 1);
     expect(g.d.runs).toBe(1);
     expect(g.d.level).toBe(1);
   });
 
-  it('allows ending a stalled run without a rescue and settles exactly once', () => {
+  it('allows declining a rescue and settles the collision once', () => {
+    const g = new Game();
+    const coins = g.d.coins;
+    g.act('go');
+    fire(g);
+    g.ride.items.length = 0;
+    g.ride.items.push({ kind: 'tree', s: 8, x: 0, taken: false });
+    runUntil(g, 'rescue');
+    const earned = g.summary();
+    expect(g.d.runs).toBe(0);
+    expect(g.d.coins).toBe(coins);
+    g.act('end');
+    g.act('end');
+    expect(g.mode).toBe('result');
+    expect(g.d.coins).toBe(coins + earned.coins);
+    expect(g.d.runs).toBe(1);
+    expect(g.d.best[1]).toBe(earned.distance);
+  });
+
+  it('settles a clean stop automatically and records the measured distance exactly once', () => {
     const g = new Game();
     g.act('go');
-    fire(g, MIN_POWER);
-    runUntil(g, 'rescue');
-    expect(g.ride.phase).toBe('stop');
+    fire(g);
     const before = g.d.coins;
-    const earned = g.summary().coins;
+    runUntil(g, 'result');
+    expect(g.ride.phase).toBe('stop');
+    const distance = Math.floor(g.ride.s * 4);
+    const earned = g.summary();
+    expect(g.ride.distance).toBe(distance);
+    expect(earned.distance).toBe(distance);
+    expect(earned.win).toBe(false);
+    expect(g.newRecord).toBe(true);
+    expect(earned.coins).toBeGreaterThan(0);
     g.act('end');
     g.act('end');
     g.update(2);
     expect(g.mode).toBe('result');
-    expect(g.d.coins).toBe(before + earned);
+    expect(g.d.coins).toBe(before + earned.coins);
+    expect(g.d.tickets).toBe(MAX_TICKETS);
     expect(g.d.runs).toBe(1);
-    expect(g.d.best[1]).toBe(Math.floor(g.ride.s));
+    expect(g.d.level).toBe(1);
+    expect(g.d.best[1]).toBe(distance);
+    expect(g.d.lastDistance[1]).toBe(distance);
+
+    g.act('retry');
+    fire(g, MIN_POWER);
+    expect(g.lastRun).toBe(distance);
+    expect(g.previous).toBe(distance);
+    runUntil(g, 'result');
+    expect(g.ride.phase).toBe('stop');
+    expect(g.newRecord).toBe(false);
+    expect(g.ride.distance).toBeLessThan(distance);
+    const restored = new Game();
+    expect(restored.d.best[1]).toBe(distance);
+    expect(restored.d.lastDistance[1]).toBe(g.ride.distance);
+    expect(restored.d.runs).toBe(2);
   });
 });
 
 describe('tally and long-term progress', () => {
+  it('signals passing the old record once and applies a manual triple to a short run', () => {
+    const g = new Game();
+    g.d.best[1] = 8;
+    g.d.lastDistance[1] = 4;
+    g.act('go');
+    fire(g, .5);
+    expect(g.previous).toBe(8);
+    expect(g.lastRun).toBe(4);
+    expect(g.passedAt).toBeLessThan(0);
+    for (let frame = 0; frame < 120 && g.ride.distance <= g.previous; frame++) g.update(1 / 60);
+    expect(g.ride.distance).toBeGreaterThan(g.previous);
+    const crossed = g.passedAt;
+    expect(crossed).toBe(g.t);
+    expect(g.d.best[1]).toBe(8);
+    runUntil(g, 'result');
+    expect(g.passedAt).toBe(crossed);
+    expect(g.newRecord).toBe(true);
+    expect(g.d.best[1]).toBe(g.ride.distance);
+    const earned = g.summary().coins;
+    g.act('upgrades');
+    g.act('up-2');
+    expect(g.d.upgrades[2]).toBe(1);
+    g.act('back');
+    expect(g.summary().coins).toBe(earned);
+    g.act('triple');
+    g.act('accept');
+    expect(g.d.today.coins).toBe(earned * 3);
+    expect(g.d.bank).toBe(Math.max(5, Math.floor(earned * 3 / 4)));
+  });
+
   it('credits a real finish once and only triples coins once, including after repeated callbacks', () => {
     const g = new Game();
     const { coins, gems, chests } = g.d;
     g.act('go');
     g.act('more');
     fire(g);
-    runUntil(g, 'result');
+    // Guarantee non-zero pickups so multiplying crystals or chests twice is observable.
+    g.ride.items.length = 0;
+    g.ride.items.push({ kind: 'gem', x: 0, s: 1, taken: false }, { kind: 'chest', x: 0, s: 2, taken: false });
+    g.update(.2);
+    expect(g.ride.gems).toBe(1);
+    expect(g.ride.chests).toBe(1);
+    crossFinish(g);
     const earned = g.summary();
     expect(earned.win).toBe(true);
-    expect(earned.tickets).toBe(2);
+    expect(earned.distance).toBe(Math.floor(g.ride.length * 4));
+    expect(g.d.best[1]).toBe(earned.distance);
+    expect(g.d.lastDistance[1]).toBe(earned.distance);
+    expect(g.d.tickets).toBe(MAX_TICKETS - 1);
+    expect(earned.tickets).toBe(1);
     expect(earned.gems).toBe(g.ride.gems * 2);
+    expect(earned.chests).toBe(g.ride.chests);
     expect(g.newRecord).toBe(true);
     expect(g.d.coins).toBe(coins + earned.coins);
     g.act('triple');
@@ -202,7 +327,8 @@ describe('tally and long-term progress', () => {
     g.act('end');
     expect(g.bonus).toBe(3);
     expect(g.d.coins).toBe(coins + earned.coins * 3);
-    expect(g.d.bank).toBe(Math.max(5, Math.floor(earned.coins * 3 / 4)));
+    // A long course fills the starter bank even before the optional triple.
+    expect(g.d.bank).toBe(300);
     expect(g.d.gems).toBe(gems + earned.gems);
     expect(g.d.chests).toBe(chests + earned.chests);
     expect(g.d.today.coins).toBe(earned.coins * 3);
@@ -218,17 +344,21 @@ describe('tally and long-term progress', () => {
     const g = new Game();
     g.d.autoTriple = g.d.noAds = true;
     g.d.level = 4;
+    g.d.best[4] = 100;
+    g.d.lastDistance[4] = 80;
     g.act('routes');
     g.act('earlier');
     tapRow(g, 'snow');
     expect(g.ride.level).toBe(1);
     fire(g);
-    runUntil(g, 'result');
+    crossFinish(g);
     expect(g.bonus).toBe(3);
     const paid = g.d.coins;
     g.act('triple');
     expect(g.d.coins).toBe(paid);
     expect(g.d.level).toBe(4);
+    expect(g.d.best).toEqual({ 1: g.ride.distance, 4: 100 });
+    expect(g.d.lastDistance).toEqual({ 1: g.ride.distance, 4: 80 });
   });
 
   it('lets the player turn and wave without buying or switching characters',()=>{
@@ -275,7 +405,9 @@ describe('tally and long-term progress', () => {
     expect(restored.sled).toBe(1);
     expect(restored.d.sleds).toEqual([0, 1]);
   });
+});
 
+describe('gear purchases and showcases', () => {
   it('returns from coin supplies to the workshop and handles an ad-assisted upgrade', () => {
     const g = new Game();
     g.d.coins = 0;
@@ -286,54 +418,125 @@ describe('tally and long-term progress', () => {
     tapRow(g, 'coin');
     g.act('back');
     expect(g.panel).toBe('upgrades');
+    const coins = g.d.coins;
     g.act('up-2');
+    expect(g.d.coins).toBe(coins - upgradePrice(2, 0));
     expect(g.d.upgrades[2]).toBe(1);
     g.d.coins = 0;
-    g.act('up-3');
+    g.act('up-1');
+    expect(g.panel).toBe('short');
+    g.act('rankUp');
+    g.act('skip');
+    expect(g.d.upgrades[1]).toBe(0);
     g.act('rankUp');
     g.act('accept');
+    g.act('accept');
     expect(g.panel).toBe('upgrades');
-    expect(g.d.upgrades).toEqual([0, 0, 1, 1]);
+    expect(g.d.coins).toBe(0);
+    expect(g.d.upgrades).toEqual([0, 1, 1, 0]);
   });
 
-  it('caps all four upgrades at level 20 and applies the resulting equipment on launch', () => {
+  it('sells standard gear from home past 20 purchases and showcases each fifth purchase', () => {
     const g = new Game();
-    g.d.coins = 100000;
-    g.act('upgrades');
-    for (let slot = 0; slot < 4; slot++) {
-      for (let n = 1; n <= 20; n++) {
+    const { launchSpeed, drag } = g.ride;
+    const gems = g.d.gems;
+    g.d.coins = 1_000_000;
+    for (let slot = 0; slot < 3; slot++) {
+      expect(gearLevel(slot, g.d.upgrades[slot])).toBe(1);
+      for (let rank = 0; rank < 21; rank++) {
+        const balance = g.d.coins;
         g.act('up-' + slot);
-        if (n % 5 === 0) {
-          expect(g.panel).toBe('rank');
-          g.act('back');
+        expect(g.d.coins).toBe(balance - upgradePrice(slot, rank));
+        expect(g.d.upgrades[slot]).toBe(rank + 1);
+        expect(g.panel).toBe('');
+        if ((rank + 1) % 5 === 0) {
+          expect(g.showcase).toBe(slot);
+          expect(g.showAge).toBe(0);
+          expect(g.displayRanks[slot]).toBe(rank);
+          g.act('up-' + slot);
+          expect(g.d.coins).toBe(balance - upgradePrice(slot, rank));
+          g.update(1.3);
+          expect(g.showcase).toBe(slot);
+          expect(g.displayRanks[slot]).toBe(rank + 1);
+          g.update(1.4);
         }
+        expect(g.showcase).toBe(-1);
       }
-      const balance = g.d.coins;
-      expect(g.sheet().rows[slot].disabled).toBe(true);
-      g.act('up-' + slot);
-      expect(g.d.coins).toBe(balance);
     }
+    expect(g.d.gems).toBe(gems);
     const restored = new Game();
-    expect(restored.d.upgrades).toEqual([20, 20, 20, 20]);
+    expect(restored.d.upgrades).toEqual([21, 21, 21, 0]);
     restored.act('go');
     fire(restored);
-    expect(restored.ride.launchSpeed).toBeCloseTo(37);
-    expect(restored.ride.drag).toBeCloseTo(.92);
+    expect(restored.ride.upgrades).toEqual(restored.d.upgrades);
+    expect(restored.ride.launchSpeed).toBeGreaterThan(launchSpeed);
+    expect(restored.ride.drag).toBeLessThan(drag);
+    expect(restored.ride.rockets).toBe(0);
+  });
+
+  it('unlocks rockets with one crystal, refuses coins and stops charging at rank ten', () => {
+    const g = new Game();
+    const coins = g.d.coins;
+    g.d.gems = 0;
+    g.act('up-3');
+    expect(g.panel).toBe('funds');
+    expect(g.d.upgrades[3]).toBe(0);
+    g.act('back');
+    g.d.gems = 100;
+    expect(upgradePrice(3, 0)).toBe(1);
+    for (let rank = 0; rank < 10; rank++) {
+      const gems = g.d.gems;
+      g.act('up-3');
+      expect(g.d.gems).toBe(gems - upgradePrice(3, rank));
+      expect(g.d.upgrades[3]).toBe(rank + 1);
+      expect(g.showcase).toBe(3);
+      expect(g.showAge).toBe(0);
+      g.update(3);
+      expect(g.showcase).toBe(-1);
+    }
+    const gems = g.d.gems;
+    g.act('up-3');
+    expect(g.d.gems).toBe(gems);
+    expect(g.d.coins).toBe(coins);
+    expect(g.d.upgrades[3]).toBe(10);
+    expect(g.showcase).toBe(-1);
+    g.act('upgrades');
+    expect(g.sheet().rows.find(row => row.id === 'up-3')?.disabled).toBe(true);
+    const restored = new Game();
+    expect(restored.d.upgrades[3]).toBe(10);
+    restored.act('go');
+    fire(restored);
+    expect(restored.ride.rockets).toBe(1);
     restored.act('rocket');
-    expect(restored.ride.boost).toBeGreaterThan(4);
+    expect(restored.ride.boost).toBeGreaterThan(0);
+    expect(restored.ride.rockets).toBe(0);
+  });
+
+  it('preserves previously paid rocket ranks above ten without allowing further purchases', () => {
+    storage.raw = JSON.stringify({ upgrades: [21, 0, 0, 20] });
+    const g = new Game();
+    expect(g.d.upgrades).toEqual([21, 0, 0, 20]);
+    const gems = g.d.gems;
+    g.act('up-3');
+    expect(g.d.gems).toBe(gems);
+    expect(g.d.upgrades[3]).toBe(20);
+    expect(g.showcase).toBe(-1);
   });
 
   it('rejects a duplicate crystal upgrade after leaving the purchase sheet', () => {
     const g = new Game();
     g.d.upgrades[0] = 19;
+    g.d.coins = 0;
     g.d.gems = 200;
     g.act('upgrades');
     g.act('up-0');
     tapRow(g, 'gem');
     const gems = g.d.gems;
+    expect(gems).toBeLessThan(200);
     g.act('payGem');
     expect(g.d.gems).toBe(gems);
     expect(g.d.upgrades[0]).toBe(20);
     expect(g.panel).toBe('rank');
+    expect(g.sheet().rows[0].desc).toBe('达到 Lv.21');
   });
 });

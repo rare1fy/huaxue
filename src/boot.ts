@@ -1,7 +1,7 @@
 import { platform as p, makeCanvas, createImage } from './platform'
 import logoUri from './assets/logo.webp'
 
-export type BootState = 'loading'|'error'|'lost'
+export type BootState = 'error'|'lost'
 
 // Use a separate 2D canvas so recovery remains available if WebGL fails.
 let emblem: HTMLImageElement | undefined
@@ -30,40 +30,37 @@ export function bootPicture(state:BootState,t:number,target=makeCanvas(p.canvas.
   if(emblem.width)c.drawImage(emblem,36,y-123+Math.sin(3*t)*3,318,159)
   else {c.font='800 36px '+p.font;c.fillText('雪湾飞行队',195,y-37)}
   c.font='800 19px '+p.font
-  c.fillText(state==='lost'?'画面暂时中断':state==='error'?'雪场加载失败':'准备雪橇中…',195,y+77)
-  if(state==='loading'){
-    c.lineCap='round'
-    for(const [width,color,progress] of [[16,'#fffcf6',1],[10,'#ffbb39',.08+.88*(1-Math.exp(-t*1.9))]] as const){
-      c.lineWidth=width;c.strokeStyle=color;c.beginPath()
-      c.moveTo(100,y+111);c.lineTo(100+190*progress,y+111);c.stroke()
-    }
-  }else{
-    c.font='700 15px '+p.font
-    c.fillText(state==='lost'?'恢复后可从暂停页继续':'请检查浏览器图形加速是否开启',195,y+112)
-    c.lineCap='round';c.lineWidth=49;c.strokeStyle='#ffcc3a';c.beginPath()
-    c.moveTo(137,y+170);c.lineTo(253,y+170);c.stroke()
-    c.font='800 20px '+p.font;c.fillText('点击重试',195,y+172)
-  }
+  c.fillText(state==='lost'?'画面暂时中断':'雪场加载失败',195,y+77)
+  c.font='700 15px '+p.font
+  c.fillText(state==='lost'?'恢复后可从暂停页继续':'请检查浏览器图形加速是否开启',195,y+112)
+  c.lineCap='round';c.lineWidth=49;c.strokeStyle='#ffcc3a';c.beginPath()
+  c.moveTo(137,y+170);c.lineTo(253,y+170);c.stroke()
+  c.font='800 20px '+p.font;c.fillText('点击重试',195,y+172)
   return target
 }
 
-let request=0
-export function boot(state:BootState|'done'){
+let timer=0
+export function boot(state:BootState|'done'|'reveal'){
   if(p.wx)return
-  cancelAnimationFrame(request)
+  clearTimeout(timer)
   const overlay=document.getElementById('boot')!
+  if(state==='reveal'){
+    overlay.classList.add('leaving')
+    timer=window.setTimeout(()=>boot('done'),190)
+    return
+  }
+  overlay.classList.remove('leaving')
   overlay.hidden=state==='done'
-  if(state==='done'){overlay.replaceChildren();return}
+  overlay.onclick=null
+  overlay.replaceChildren()
+  if(state==='done')return
+  overlay.style.pointerEvents='auto'
+  overlay.onclick=()=>location.reload()
+  overlay.ariaLabel='加载中断，点此重试'
   const screen=makeCanvas(Math.round(p.w*p.dpr),Math.round(p.h*p.dpr))
   screen.style.cssText='width:'+p.w+'px;height:'+p.h+'px;box-shadow:none'
-  overlay.replaceChildren(screen)
-  overlay.style.pointerEvents=state==='loading'?'none':'auto'
-  overlay.onclick=state==='loading'?null:()=>location.reload()
-  overlay.ariaLabel=state==='loading'?'正在准备雪橇':'加载中断，点此重试'
-  const start=performance.now()
-  function draw(){
-    bootPicture(state as BootState,(performance.now()-start)/1000,screen)
-    if(state==='loading')request=requestAnimationFrame(draw)
-  }
+  overlay.appendChild(screen)
+  const draw=()=>bootPicture(state,.66,screen)
   draw()
+  if(emblem&&!emblem.width)emblem.onload=draw
 }

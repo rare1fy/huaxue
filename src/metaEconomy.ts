@@ -24,7 +24,7 @@ function newSave(now: number) {
   const day = localDay(now);
   return {
     coins: 300, gems: 30, tickets: MAX_TICKETS, doubles: 1, autoTriple: false, noAds: false,
-    level: 1, best: {} as Record<number, number>, upgrades: [0, 0, 0, 0],
+    level: 1, best: {} as Record<number, number>, lastDistance: {} as Record<number, number>, upgrades: [0, 0, 0, 0],
     hero: 0, sled: 0, heroes: [0], sleds: [0],
     sound: true, music: true, haptic: true, saver: false, reminders: true, rating: 0,
     last: now, refillAt: 0, day, week: monday(day),
@@ -60,13 +60,15 @@ function load(raw: string | undefined, now: number): Save {
       if (valid(value)) out[scope][key] = value;
     }
   }
-  for (const [key, score] of Object.entries(values.best || {})) {
-    if (/^[1-9]\d*$/.test(key) && valid(score)) out.best[Number(key)] = score;
+  for (const field of ['best','lastDistance'] as const) {
+    for(const [key, score] of Object.entries(values[field] || {})){
+      if (/^[1-9]\d*$/.test(key) && valid(score)) out[field][Number(key)] = score;
+    }
   }
   out.level = Math.max(1, out.level);
   out.week = monday(out.day);
   if (out.calendarStart > out.day || out.day - out.calendarStart >= 25) out.calendarStart = out.day;
-  out.upgrades = Array.from({ length: 4 }, (_, i) => Math.min(out.upgrades[i] || 0, 20));
+  out.upgrades = Array.from({ length: 4 }, (_, i) => Math.min(out.upgrades[i] || 0, i===3?20:99999));
   out.heroes = [...new Set([0, ...out.heroes.filter(n => n < 9)])];
   out.sleds = [...new Set([0, ...out.sleds.filter(n => n < 8)])];
   if (!out.heroes.includes(out.hero)) out.hero = 0;
@@ -86,6 +88,8 @@ export class Economy {
     this.data = load(raw, now);
     this.refresh(now);
   }
+
+  get chestWait(): number { return Math.max(0, this.data.chestAt - this.now); }
 
   get waitSeconds(): number {
     if (this.data.tickets >= MAX_TICKETS) return 0;
@@ -176,6 +180,7 @@ export class Economy {
     this.grant({ coins: r.coins, gems: r.gems, chests: r.chests });
     d.runs++;
     d.best[r.level] = Math.max(d.best[r.level] || 0, r.distance);
+    d.lastDistance[r.level] = r.distance;
     if (r.win) d.level = Math.max(d.level, r.level + 1);
     d.failures = r.win ? 0 : d.failures + 1;
     d.bank = Math.min(this.bankLimit, d.bank + this.bankShare(r.coins));

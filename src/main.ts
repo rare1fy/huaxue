@@ -16,6 +16,7 @@ function controls(g:Game,stage:Stage){
     const hit=hud.hit(x,y)
     if(type==='down'){
       g.sound.unlock()
+      if(g.skipOpening())return
       contacts.set(id,{x,y,hit,mode:g.mode,panel:g.panel,travel:0})
       g.pressed=hit
       if(hit==='jump'||hit==='rocket'){
@@ -60,6 +61,7 @@ function controls(g:Game,stage:Stage){
     document.addEventListener('keydown',e=>{
       if(e.repeat)return
       g.sound.unlock()
+      if(g.skipOpening()){e.preventDefault();return}
       keys.add(e.code)
       if(e.code==='Escape'){g.act('back');return}
       if(g.panel)return
@@ -68,7 +70,7 @@ function controls(g:Game,stage:Stage){
         if(g.mode==='home')g.act('go')
         else if(g.mode==='ready'){g.power=1;g.fire()}
         else if(g.mode==='run'){g.act('jump');g.flip=1}
-        else if(g.mode==='result')g.act(g.ride.phase==='finish'?'next':'retry')
+        else if(g.mode==='result')g.act(g.ride.phase==='finish'?'next':g.ride.phase==='stop'?'home':'retry')
         else if(g.mode==='rescue')g.act('end')
       }
       if(g.mode==='run'&&(e.code==='KeyR'||e.code==='ShiftLeft'))g.act('rocket')
@@ -88,13 +90,16 @@ function controls(g:Game,stage:Stage){
   }
 }
 async function start(){
-  boot('loading')
   if(!p.wx)await new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())))
   const g=new Game()
+  // Warm audio only inside a trusted gesture, even during shader compilation.
+  const unlock=()=>{g.sound.set(g.d.sound,g.d.music,true);g.sound.unlock()}
+  if(!p.wx)document.addEventListener('pointerdown',unlock,{once:true})
   const stage=new Stage()
   await Promise.all([artReady,animalReady(HERO_IDS[g.hero]),stage.prepare(g)])
   if(!p.wx){
-    await Promise.all([document.fonts.load('800 28px Round'),document.fonts.load('800 24px Latin')])
+    await Promise.all([document.fonts.load('800 28px Round','雪湾'),document.fonts.load('800 24px Latin','123')])
+    document.removeEventListener('pointerdown',unlock)
     if(stage.gallery){
       boot('done')
       const {gallery}=await import('./gallery')
@@ -102,6 +107,7 @@ async function start(){
       return
     }
   }
+  if(p.wx||!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)g.opening=0
   const input=controls(g,stage)
   // Avoid CPU texture conversion spikes in the middle of a run.
   const others=HERO_IDS.filter(id=>id!==HERO_IDS[g.hero])
@@ -144,8 +150,8 @@ async function start(){
     const dt=last>=0?Math.min(.10,Math.max(0,(time-last)/1000)):0
     last=time
     input();g.update(dt);stage.render(g,dt)
-    if(!p.wx&&!visible&&g.t>.12){
-      visible=true;boot('done')
+    if(!p.wx&&!visible){
+      visible=true;boot('reveal')
     }
   }
   p.frame(frame)

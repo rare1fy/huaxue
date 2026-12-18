@@ -229,10 +229,11 @@ export function snowFriend() {
 export function pickup(kind: 'coin'|'gem'|'chest'|'magnet'|'boost') {
   const g = new Sculpt()
   if (kind === 'coin') {
-    g.loft(0,0,0,[[-.075,0,amber],[-.075,.34,amber],[-.04,.375,0xff8910],[.04,.375,0xffbc19],
+    g.loft(0,0,0,[[-.075,0,amber],[-.075,.34,0xffdb33],[-.04,.375,0xff8910],[.04,.375,0xffbc19],
       [.087,.348,0xffea50],[.088,.294,0xfff998],[.061,.271,0xf88a0a],[.061,0,0xffb41c]],20)
     g.rotate(0,0,0,0,PI/2,0,0)
     g.star(0,0,.081,.239,0xfff680)
+    g.star(0,0,-.088,.239,0xfff680)
   } else if (kind === 'gem') {
     g.loft(0,0,0,[[-.49,0,0x3168f4],[.076,.474,0x10dcfb],[.153,.476,0x9dffff],
       [.338,.26,0x31a8ff],[.34,0,0x94eeff]],7,.95,.72,
@@ -296,13 +297,30 @@ export function gateFlag() {
   return g.geometry()
 }
 
-export function recordPole() {
+/** Both pennants and the broken gold stripe share one instance. */
+export function recordLine(half: number) {
   const g = new Sculpt()
-  g.pad(0,1.71,0,.075,1.86,.075,brown,.62,10)
-  g.pad(0,3.56,0,.133,.143,.133,amber,1)
-  g.pad(-1,2.75,0,1,.58,.051,0x1663b5)
-  g.star(-1,2.75,.072,.457,0xffed8b)
-  g.star(-1,2.75,-.072,.457,0xffed8b)
+  for (const side of [-1,1]) {
+    const x = (half+.04)*side
+    g.loft(x,0,0,[[-.2,.083,navy],[1.68,.063,navy],[1.73,.08,amber],[2.82,.07,amber]],8)
+    g.pad(x,2.85,0,.13,.13,.13,0xffcc36,1,8)
+    const flag = x-side*.74
+    g.pad(flag,2.15,0,.77,.476,.043,0xd37116,.18,8)
+    g.pad(flag,2.15,.032,.729,.43,.036,0xffbc1c,.18,8)
+    g.star(flag,2.15,.083,.351,white)
+  }
+  const step = 2*half/21
+  // Raised above the interpolated snow surface, including the steeper
+  // downhill spans. A darker leading edge keeps gold legible in full sun.
+  for (let i=-10;i<=10;i++) {
+    const x = i*step, w = .36*step, start = g.points.length/3
+    for (const [z,color] of [[-.143,0xffcc43],[.065,0xffac0b],[.143,0xdb670d]]) {
+      g.vertex(x-w,.045,z,color)
+      g.vertex(x+w,.045,z,color)
+    }
+    g.quad(start,start+2,start+3,start+1)
+    g.quad(start+2,start+4,start+5,start+3)
+  }
   return g.geometry()
 }
 

@@ -12,16 +12,102 @@
 html,body{height:100%;width:100%;overflow:hidden;overscroll-behavior:none}
 body{display:flex;justify-content:center;align-items:center;background:linear-gradient(155deg,#addbfa,#f5f4e8 65%,#abcee9);font:700 18px Latin,Round,sans-serif;color:#172f52}
 canvas{display:block;box-shadow:0 0 65px #0d507a2e;outline:none}
-#boot{position:absolute;z-index:2;inset:0;display:grid;place-content:center;text-align:center;background:linear-gradient(#84c6f8,#f2fbff);transition:opacity .25s;pointer-events:none}
+#boot{position:fixed;inset:0;z-index:3;display:grid;place-items:center;overflow:hidden;pointer-events:none;background:radial-gradient(ellipse at 50% 8%,#b0e7ff 0,transparent 72%),linear-gradient(#65b9fa,#428fed 68%,#3279d6);transition:opacity .18s ease-out}
 #boot[hidden]{display:none}
-#boot b{font-size:32px;letter-spacing:.05em}
-#boot p{font-size:14px;margin-top:14px;opacity:.7}
-#boot i{margin:22px auto;width:112px;height:5px;border-radius:3px;background:linear-gradient(90deg,#ffae37,#ffd953,#ffae37);animation:pulse 1s infinite alternate}
-@keyframes pulse{from{transform:scaleX(.5)}}
+#boot.leaving{opacity:0}
+.snow-mark{width:min(48vw,42vh,218px);aspect-ratio:220/204;position:relative}
+.snow-mark svg{display:block;width:100%;height:100%;overflow:visible}
+.snow-mark .ride{transform-origin:108px 139px;animation:hop 1.72s infinite}
+.snow-mark .head{transform-origin:104px 89px;animation:nod 1.72s ease-in-out infinite}
+.snow-mark .wing{transform-origin:83px 99px;animation:flap .86s ease-in-out infinite alternate}
+.snow-mark .ridge{animation:ridge 1.72s ease-in-out infinite alternate}
+.snow-mark .ridge.near{animation-direction:alternate-reverse;animation-delay:-.42s}
+.snow-mark .powder{animation:powder .86s ease-out infinite}
+.snow-mark .powder.late{animation-delay:-.43s}
+.snow-mark .glint{transform-box:fill-box;transform-origin:center;animation:glint 1.72s ease-in-out infinite}
+.snow-mark .glint.far{animation-delay:-.86s}
+.snow-mark i{position:absolute;bottom:3%;width:5.2%;aspect-ratio:1;border-radius:50%;background:#fffefa;box-shadow:0 2px 0 #1c65b955;animation:skip 1.03s ease-in-out infinite}
+.snow-mark i:first-of-type{left:35%;animation-delay:-1.03s}
+.snow-mark i:nth-of-type(2){left:47.4%;animation-delay:-.89s}
+.snow-mark i:last-of-type{left:59.8%;animation-delay:-.75s}
+@keyframes hop{
+  0%,100%{transform:translate3d(-4px,0,0) rotate(1deg);animation-timing-function:ease-out}
+  14%{transform:translate3d(-1px,-3px,0) rotate(-7deg);animation-timing-function:cubic-bezier(.18,.63,.37,1)}
+  38%{transform:translate3d(6px,-18px,0) rotate(-4deg);animation-timing-function:ease-in}
+  60%{transform:translate3d(8px,0,0) rotate(4deg) scale(1.02,.96);animation-timing-function:ease-out}
+  72%{transform:translate3d(5px,-4px,0) rotate(-2deg);animation-timing-function:ease-in-out}
+}
+@keyframes nod{0%,100%{transform:rotate(-3deg)}35%{transform:rotate(4deg)}63%{transform:translateY(3px) rotate(-4deg)}}
+@keyframes flap{from{transform:rotate(-9deg)}to{transform:rotate(18deg)}}
+@keyframes ridge{from{transform:translate3d(-6px,1px,0)}to{transform:translate3d(6px,-1px,0)}}
+@keyframes powder{0%{opacity:0;transform:translate(7px,1px)}18%{opacity:1}70%{opacity:.9;transform:translate(-13px,-12px)}100%{opacity:0;transform:translate(-28px,-7px)}}
+@keyframes glint{0%,100%{opacity:.45;transform:scale(.62)}50%{opacity:1;transform:rotate(18deg)}}
+@keyframes skip{0%,56%,100%{transform:none}27%{transform:translate3d(0,-8px,0)}}
+@media(prefers-reduced-motion:reduce){.snow-mark *{animation:none!important}#boot{transition:none}}
 </style>
 </head>
 <body>
 <canvas id="game" aria-label="雪湾飞行队，按住向下拖动蓄力，松开发射"></canvas>
-<div id="boot"><b>雪湾飞行队</b><p>准备雪橇中…</p><i></i></div>
+<div id="boot" role="status" aria-label="雪湾飞行队正在加载">
+  <div class="snow-mark" aria-hidden="true">
+    <svg viewBox="0 0 220 204" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <defs>
+        <linearGradient id="cap" x2=".28" y2="1"><stop stop-color="#56758d"/><stop offset=".72" stop-color="#324a64"/><stop offset="1" stop-color="#213955"/></linearGradient>
+        <linearGradient id="cream" x2="0" y2="1"><stop stop-color="#fffdf4"/><stop offset="1" stop-color="#ffe7c9"/></linearGradient>
+        <linearGradient id="wool" x2=".3" y2="1"><stop stop-color="#ff7751"/><stop offset="1" stop-color="#df3b2a"/></linearGradient>
+        <linearGradient id="boot-foot" x2="0" y2="1"><stop stop-color="#ffc45e"/><stop offset="1" stop-color="#f58223"/></linearGradient>
+        <path id="spark" d="M0-10Q1-1 8 0Q1 1 0 10Q-1 1-8 0Q-1-1 0-10Z"/>
+      </defs>
+      <g fill="#fff">
+        <use class="glint" href="#spark" x="35" y="76"/>
+        <use class="glint far" href="#spark" x="176" y="43"/>
+        <circle cx="158" cy="18" r="2.5"/><circle cx="191" cy="91" r="3"/>
+        <circle cx="51" cy="34" r="2"/><circle cx="53" cy="95" r="2.5"/>
+      </g>
+      <path class="ridge" d="M16 146Q46 135 94 143T204 138" stroke="#f5fbff" stroke-width="9"/>
+      <path class="ridge near" d="M49 160Q74 156 108 162T177 158" stroke="#b5edff" stroke-width="6"/>
+      <g class="ride">
+        <g fill="#f7fdff">
+          <g class="powder"><circle cx="54" cy="137" r="5"/><circle cx="43" cy="129" r="3"/><circle cx="56" cy="120" r="2"/></g>
+          <g class="powder late"><circle cx="57" cy="136" r="4"/><circle cx="45" cy="138" r="2"/><circle cx="60" cy="127" r="3"/></g>
+        </g>
+        <!-- Curled runners, slatted seat and brass pins -->
+        <path d="M67 132H149Q165 132 165 116" stroke="#ad3132" stroke-width="5"/>
+        <path d="M76 127L82 140M140 126L134 139" stroke="#96302c" stroke-width="7"/>
+        <path d="M58 137Q57 141 65 141H152Q181 141 177 119Q176 114 171 117Q169 119 169 124Q168 134 150 134H61Q59 134 58 137Z" fill="#ff5a40" stroke="#b2322e" stroke-width="2.3"/>
+        <path d="M64 141H150Q170 141 175 132" stroke="#ffe4bf" stroke-width="2.5"/>
+        <path d="M59 124Q56 123 59 119L77 115H148L160 122V127H60Z" fill="#ff8c68" stroke="#bd3e2b" stroke-width="2"/>
+        <path d="M61 124H158" stroke="#ee4e37" stroke-width="5"/>
+        <path d="M63 121H156" stroke="#ffb389" stroke-width="2"/>
+        <g fill="#ffda68"><circle cx="74" cy="125" r="2"/><circle cx="144" cy="125" r="2"/></g>
+        <!-- Flippers, snowflake jumper and feet -->
+        <path d="M125 92Q139 101 151 94Q160 89 156 100Q149 112 132 110Z" fill="url(#cap)" stroke="#283f56" stroke-width="2"/>
+        <path d="M79 99Q76 125 102 125Q130 126 134 107" fill="url(#cream)" stroke="#c98758" stroke-width="1.6"/>
+        <path d="M130 118C134 109 145 104 149 112C154 121 144 126 135 125Q127 124 130 118Z" fill="url(#boot-foot)" stroke="#cd641e" stroke-width="1.8"/>
+        <path d="M108 119C112 109 123 105 127 113C132 122 122 128 113 127Q105 126 108 119Z" fill="url(#boot-foot)" stroke="#ce601e" stroke-width="1.8"/>
+        <path d="M88 76Q76 90 74 109Q86 117 134 111Q136 93 121 75Z" fill="url(#wool)" stroke="#bb362b" stroke-width="2"/>
+        <path d="M76 109Q97 116 132 110" stroke="#ffebcf" stroke-width="5"/>
+        <path d="M87 110L87 113M94 111L94 114M101 112L101 115M108 112L108 115M115 111L115 114M122 111L122 114" stroke="#dfa481" stroke-width="1.4"/>
+        <path d="M113 91V108M105 95L121 104M105 104L121 95M110 92L113 95L116 92M110 107L113 104L116 107" stroke="#fff8df" stroke-width="2.4"/>
+        <g class="wing">
+          <path d="M81 93Q68 109 52 103Q46 100 48 96Q50 93 59 93L77 88Z" fill="url(#cap)" stroke="#213e5b" stroke-width="1.8"/>
+          <path d="M84 84Q78 83 69 91L77 103Q87 102 92 91" fill="url(#wool)" stroke="#ce3e2d" stroke-width="1.8"/>
+        </g>
+        <path d="M84 84Q103 89 126 85" stroke="#ffebcf" stroke-width="7"/>
+        <!-- Rounded cap and the warm, heart-shaped cheek patch -->
+        <g class="head">
+          <path d="M61 58C61 28 83 14 104 14C131 14 149 33 149 59C149 80 132 86 106 86C79 86 61 80 61 58Z" fill="url(#cap)" stroke="#274564" stroke-width="2.4"/>
+          <path d="M73 40Q81 23 101 21" stroke="#8eb1c2" stroke-width="3.8" opacity=".8"/>
+          <path d="M76 61C76 41 94 18 114 43C130 21 146 46 146 61C146 78 130 85 111 85C92 85 76 78 76 61Z" fill="url(#cream)"/>
+          <path d="M90 55Q95 45 102 54M124 54Q130 45 135 55" stroke="#503131" stroke-width="3.9"/>
+          <path d="M86 64L91 64M134 64H138" stroke="#ffafa4" stroke-width="8"/>
+          <path d="M106 60Q114 72 122 60" fill="#f48a32" stroke="#d96a23" stroke-width="2"/>
+          <path d="M105 59Q114 51 123 59Q120 63 105 60Z" fill="#ffb044" stroke="#ee8225" stroke-width="1.5"/>
+        </g>
+      </g>
+    </svg>
+    <i></i><i></i><i></i>
+  </div>
+</div>
 <script type="module" src="./src/main.ts"></script>
 </body></html>

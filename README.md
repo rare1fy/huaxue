@@ -2,7 +2,9 @@
 
 [进入雪湾](https://save.sanplay.asia/huaxue/) · [界面图集](https://save.sanplay.asia/huaxue/#design) · [企鹅三视图](design/penguin.png) · [企鹅 GLB](design/penguin.glb) · [主视觉与界面设计](design/ui.png)
 
-乘雪橇穿过晴雪湾、薄荷林、落日岬和星灯港。沿着金币路线找跳台，绕开树和岩石。遇到障碍时也可以用火箭冲过去。首站终点位于 192 米处。
+在首页用金币升级弹弓、雪橇和收益，再挑战这条雪道的个人纪录。滑停后可以看到与上次的距离差，点「继续」回到首页。沿金币路线找跳台、滑入冰道保持速度，越过终点解锁下一站。
+
+弹弓和雪橇从 1 级起步，在 6、11、16、21 级更换外观。火箭消耗 1 颗晶石解锁，前四阶会更换推进器。点开[装备进阶](https://save.sanplay.asia/huaxue/#design/gear)可直接对比各阶段。
 
 ## 操作
 
@@ -14,7 +16,9 @@
 | 火箭 | 点右下角火箭 | R 或左 Shift |
 | 暂停与返回 | 点左上角 | Esc |
 
-只有成功发射才消耗雪票。装备页可以拖动旋转小伙伴，轻点让它挥手。[查看企鹅动作](https://save.sanplay.asia/huaxue/#design/penguin)。进度存于本机的 `snow_bay_v1`。广告、购买、特权和评分只在本地演示，不会产生支付。
+普通出发免费。选择双倍或三倍收益，成功发射时分别消耗 1 或 2 张雪票。视频图标表示可选的奖励，免广告时隐藏。进度保存在本机的 `snow_bay_v1`。广告、购买、特权和评分只在本地演示，不会产生支付。
+
+轻点可跳过片头。在角色页拖动旋转小伙伴，轻点让它挥手。[启动与恢复](https://save.sanplay.asia/huaxue/#design/start) · [企鹅动作](https://save.sanplay.asia/huaxue/#design/penguin) · [滑行与特技](https://save.sanplay.asia/huaxue/#design/ride) · [救援与结算](https://save.sanplay.asia/huaxue/#design/finish)
 
 ## 开发与构建
 
@@ -32,6 +36,6 @@ npm run wx
 - `design/index.html` 在 Web 构建后进入图集，也可在开发地址末尾加 `#design`。图集使用单独的示例进度，可以按编号或关键词搜索，点击放大，左右键翻页。
 - 自有服务器使用 `dist-server/` 的首页和 `music/` 下的两首 MP3，挂载路径是 `/huaxue/`。只在需要播放时请求相应音乐，服务器应允许同源音频和分段请求。游戏与图集使用同一份页面。
 - 微信开发者工具以小游戏形式导入 `dist-wx`。首次构建使用游客 AppID，后续保留本地配置。两首背景音乐分别按需加载，主包和音乐分包单独计量。
-- `src/ride.ts` 以 120 Hz 更新滑行与碰撞。`src/game.ts` 管理发射、救援、结算和局外界面。`src/meta.ts` 与 `src/metaEconomy.ts` 负责活动、存档和奖励。
+- `src/ride.ts` 以 120 Hz 更新滑行与碰撞，首站全长 3,280 米。每站有固定布局，重试时路线保持一致。雪道长度、坡度、升级价格和后续难度使用本项目的本地参数。`src/progression.ts` 管理装备等级和价格。`src/game.ts` 管理发射、救援、结算和局外界面。`src/meta.ts` 与 `src/metaEconomy.ts` 负责活动、存档和奖励。
 - 企鹅「雪球」和小熊猫「阿栗」均使用混元 3D 多视图网格，每个模型 3,800 个三角面。项目内 `src/assets` 保存量化骨骼、几何与贴图。音乐和音效取自朵拉音频库，各源文件在 `src/audio.ts` 中标注。
 - 字体使用源泉圆体和 Fredoka，授权见 `src/assets/OFL.txt` 及 `src/assets/FREDOKA-OFL.txt`。

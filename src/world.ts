@@ -1,7 +1,9 @@
 import * as T from 'three'
-import { ground, HALF_WIDTH, RAMP_HEIGHT, RAMP_LENGTH, type Ride } from './ride'
+import { ground, HALF_WIDTH, ICE_HALF_WIDTH, ICE_LENGTH, RAMP_HEIGHT, RAMP_LENGTH, type Ride } from './ride'
 import * as S from './worldSculpt'
 import { Weather } from './worldWeather'
+import { RaceFx } from './raceFx'
+export { finishSlide } from './raceFx'
 export { THEMES } from './worldWeather'
 
 const { cos, sin, PI, floor } = Math
@@ -12,44 +14,123 @@ const hash = (n: number) => {
   return a - floor(a)
 }
 
-/** A soft-edged strip of packed snow, with two rolling banks dropping into the sea. */
-function groom(length:number, level:number) {
-  const g = new S.Sculpt()
-  const start = -36
-  // The lane is flat across x. Keep the boundary support edge so the
-  // bank normals do not interpolate across the entire width of the snow.
-  const xs = [0,W-.65,W,W+.48,W+1.4,W+2.1,W+3.6,W+5.5,W+7.6,W+9.5,W+10.6,W+11,W+11.4,W+12]
-  const offsets = [...xs.slice(1).reverse().map(x => -x),...xs]
-  const stride = offsets.length
-  for (let s=start; s<=length+150; s++) {
-    const base = ground(s,level)
-    let previousSide=0, drift=0, bend=0
-    for (const x of offsets) {
-      const side = Math.sign(x), d = Math.abs(x) - W
-      const location = s*side + 71*level
-      if (side!==previousSide && side!==0) {
-        drift = .46+.26*sin(location*.17)+.17*cos(location*.39)
-        bend = 2.36*sin(.095*location)+1.27*sin(.23*location)
-        previousSide = side
-      }
-      const cliff = bend*Math.max(0,(d-4)/8)
-      let grade = 0, color = 0xf9fcff
-      if (d>0) {
-        if (d<=.5) grade = d*.08
-        else if (d<1.5) grade = .17 + drift * (d-.46) * .84
-        else grade = .19 + drift*(.72 + .6*cos(.5*d)) + .15*sin(location*.41+d*1.63)
-        if (d>9) grade -= (d-9)**2 * .34
-        if (d>10.7) {
-          color = d<=11 ? 0xa7dff6 : d<=11.4 ? 0x6cbacf : 0x3b869c
-          grade -= (d-10.7)*2.86
-        }
-      }
-      const i = g.points.length/3
-      g.vertex(x+side*cliff,base+grade,-s,color)
-      if (s>start && x!==offsets[0]) g.quad(i-1-stride,i-stride,i,i-1)
+/** Keep only the local 164 m of piste on the GPU. The second half of
+ * the index buffer wraps onto the same vertices, so even a window crossing
+ * the seam draws once. Normal play only rewrites one or two rows per frame. */
+function groom() {
+  const xs=[0,W-.65,W,W+.48,W+1.4,W+2.1,W+3.6,W+5.5,W+7.6,W+9.5,W+10.6,W+11,W+11.4,W+12]
+  const offsets=[...xs.slice(1).reverse().map(x=>-x),...xs]
+  const rows=164, cols=offsets.length, stride=(cols-1)*6
+  const slot=(s:number)=>((s%rows)+rows)%rows
+  const indices=new Uint16Array(rows*2*stride)
+  const points=new Float32Array(rows*cols*3)
+  const colors=new Uint8Array(points.length)
+  const normals=new Int8Array(points.length)
+  const geometry=new T.BufferGeometry()
+  const pos=new T.BufferAttribute(points,3).setUsage(T.DynamicDrawUsage)
+  const norm=new T.BufferAttribute(normals,3,true).setUsage(T.DynamicDrawUsage)
+  geometry.setAttribute('position',pos)
+  geometry.setAttribute('normal',norm)
+  geometry.setAttribute('color',new T.BufferAttribute(colors,3,true))
+  const color=new T.Color()
+  for(let j=0;j<cols;j++) {
+    const d=Math.abs(offsets[j])-W
+    color.setHex(d<=10.7?0xf9fcff:d<=11?0xa7dff6:d<=11.4?0x6cbacf:0x3b869c)
+    for(let i=0;i<rows;i++) {
+      const start=(i*cols+j)*3
+      colors[start]=Math.round(color.r*255)
+      colors[start+1]=Math.round(color.g*255)
+      colors[start+2]=Math.round(color.b*255)
     }
   }
-  return {geometry: g.geometry(), start, stride:(stride-1)*6}
+  for(let i=0,k=0;i<rows*2;i++) for(let j=0;j<cols-1;j++) {
+    const a=slot(i)*cols+j,b=slot(i+1)*cols+j
+    indices[k++]=a;indices[k++]=a+1;indices[k++]=b+1
+    indices[k++]=a;indices[k++]=b+1;indices[k++]=b
+  }
+  geometry.setIndex(new T.BufferAttribute(indices,1))
+  let level=-1,end=-Infinity
+  function row(s:number){
+    const base=ground(s,level),slope=(ground(s+1,level)-ground(s-1,level))*.5
+    const first=slot(s)*cols*3
+    let previousSide=0,drift=0,bend=0
+    for(let j=0;j<cols;j++){
+      const x=offsets[j], side=Math.sign(x),d=Math.abs(x)-W
+      const location=s*side+71*level
+      if(side!==previousSide&&side!==0){
+        drift=.46+.26*sin(location*.17)+.17*cos(location*.39)
+        bend=2.36*sin(.095*location)+1.27*sin(.23*location)
+        previousSide=side
+      }
+      let grade=0
+      if(d>0){
+        if(d<=.5)grade=d*.08
+        else if(d<1.5)grade=.17+drift*(d-.46)*.84
+        else grade=.19+drift*(.72+.6*cos(.5*d))+.15*sin(location*.41+d*1.63)
+        if(d>9)grade-=(d-9)**2*.34
+        if(d>10.7)grade-=(d-10.7)*2.86
+      }
+      const at=first+3*j
+      points[at]=x+side*bend*Math.max(0,(d-4)/8)
+      points[at+1]=base+grade
+      points[at+2]=-s
+    }
+    for(let j=0;j<cols;j++){
+      const at=first+3*j, l=j?at-3:at, r=j<cols-1?at+3:at
+      const nx=(points[l+1]-points[r+1])/(points[r]-points[l])
+      const q=127/Math.sqrt(1+nx*nx+slope*slope)
+      normals[at]=Math.round(nx*q)
+      normals[at+1]=Math.round(q)
+      normals[at+2]=Math.round(slope*q)
+    }
+  }
+  function update(s:number,nextLevel:number,lean:boolean){
+    const first=floor(s)-13, length=lean?110:150, last=first+length
+    if(level!==nextLevel || first<=end-rows || first>end+1) end=first-1
+    level=nextLevel
+    if(last>end){
+      const from=slot(end+1), count=last-end
+      for(let m=end+1;m<=last;m++)row(m)
+      for(const attribute of [pos,norm]){
+        attribute.clearUpdateRanges()
+        attribute.addUpdateRange(from*cols*3,Math.min(count,rows-from)*cols*3)
+        if(from+count>rows)attribute.addUpdateRange(0,(from+count-rows)*cols*3)
+        attribute.needsUpdate=true
+      }
+      end=last
+    }
+    geometry.setDrawRange(slot(first)*stride,length*stride)
+  }
+  return {geometry,update}
+}
+
+function icePatches(ride:Ride){
+  const g=new S.Sculpt()
+  const columns=[-1,-.93,-.69,0,.69,.93,1]
+  const paint=[0xf6ffff,0x2ac3f0,0x8ee7fa,0x54c9ed,0x86e1ff,0x24c6f6,0xf4ffff]
+  for(const lane of ride.ice) {
+    const start=lane.s-ICE_LENGTH*.5
+    for(let j=0;j<=ICE_LENGTH;j++){
+      const s=start+j,y=ground(s,ride.level)+.013
+      const edge=j===0||j===ICE_LENGTH
+      for(let k=0;k<columns.length;k++){
+        const x=lane.x+columns[k]*ICE_HALF_WIDTH*(edge?.72:1)
+        const id=g.points.length/3
+        g.vertex(x,y,-s,edge?0xe3ffff:paint[k])
+        if(j&&k)g.quad(id-1-columns.length,id-columns.length,id,id-1)
+      }
+    }
+    // Inlaid arrows are split at the centre to follow the same slope.
+    for(const offset of [-6,-5,2,3])for(const side of sides){
+      const s=lane.s+offset, n=g.points.length/3
+      for(const [x,d] of [[0,.33],[0,0],[side*.86,-.44],[side*.86,-.11]]){
+        g.vertex(lane.x+x,ground(s+d,ride.level)+.024,-s-d,0xeaffff)
+      }
+      if(side>0)g.quad(n,n+1,n+2,n+3)
+      else g.quad(n+3,n+2,n+1,n)
+    }
+  }
+  return {geometry:g.geometry(),stride:g.indices.length/Math.max(1,ride.ice.length)}
 }
 
 function water() {
@@ -168,6 +249,7 @@ class Row {
 }
 
 export class World {
+  private readonly accents: RaceFx
   private readonly weather: Weather
   private readonly batches: ReturnType<typeof batchesFor>
   private readonly all: Row[]
@@ -177,21 +259,27 @@ export class World {
   private readonly projection = new T.Matrix4()
   private readonly deck: T.Mesh
   private readonly lift: T.Mesh
-  private bed?: ReturnType<typeof groom>
+  private readonly bed = groom()
+  private readonly ice: T.Mesh
+  private iceStride = 0
+  private iceLevel = 0
   private level = 0
   private lean = false
   private origin = 0
 
   constructor(scene:T.Scene) {
+    this.accents = new RaceFx(scene)
     this.weather = new Weather(scene,W)
     this.batches = batchesFor(scene,this.weather)
     this.all = Object.values(this.batches)
     this.sea = new T.Mesh(water(),this.weather.material('SEA'))
-    this.piste = new T.Mesh(new T.BufferGeometry(),this.weather.material('SNOWFIELD'))
+    this.piste = new T.Mesh(this.bed.geometry,this.weather.material('SNOWFIELD'))
     this.piste.frustumCulled = false
+    this.ice = new T.Mesh(new T.BufferGeometry(),this.weather.material('SCENERY'))
+    this.ice.frustumCulled = false
     this.deck = new T.Mesh(porch(),this.weather.material('PORCH'))
     this.lift = new T.Mesh(wires(liftY,8,12,-19,.23,.028),this.weather.material('SCENERY'))
-    scene.add(this.sea,this.piste,this.deck,this.lift)
+    scene.add(this.sea,this.piste,this.deck,this.lift,this.ice)
   }
 
   private shadow(x:number,s:number,r:number,d=r) {
@@ -287,14 +375,22 @@ export class World {
     b.car.place(carX*c-19*u,liftY(carX),19*c+carX*u,.62,yaw-.22,0,.62,.62,.033*sin(t*1.6))
   }
 
-  private track(ride:Ride,t:number,best:number) {
+  private track(ride:Ride,t:number,best:number,finishAge:number) {
     const b = this.batches, level = ride.level
-    for(const item of ride.items) {
+    this.accents.frame(ride,t,this.lean)
+    for(let index=0;index<ride.items.length;index++) {
+      const item=ride.items[index]
       const {kind,x,s} = item
+      if (s<ride.s-12) continue
+      if (s>ride.s+(this.lean?77:105)) break
+      if (kind==='coin'||kind==='gem') {
+        this.accents.pickup(ride,item,index,b[kind])
+        if (!item.taken) this.shadow(x,s,kind==='coin'?.35:.6,.33)
+        continue
+      }
       // A launch consumes its trigger, while the board and chase camera
       // still need to clear the back of the physical ramp.
-      if ((item.taken && kind!=='ramp') || s<ride.s-12) continue
-      if (s>ride.s+(this.lean?77:105)) break
+      if (item.taken && kind!=='ramp') continue
       const y = ground(s,level)
       if (kind==='tree' || kind==='rock') {
         const r = kind==='tree' ? 1.37 : .99
@@ -307,26 +403,24 @@ export class World {
         this.shadow(x+.24,s-1.45,2.3,2.43)
       } else {
         const h = y+(item.y??.9)+.082*sin(t*3+s*.31)
-        const yaw = kind==='coin' ? .84*sin(t*2.7+s*.101) : .33*sin(t*2+s)
-        b[kind].place(x,h,s,kind==='coin'?1:1.18,yaw)
-        this.shadow(x,s,kind==='coin'?.35:.6,.33)
+        b[kind].place(x,h,s,1.18,.33*sin(t*2+s))
+        this.shadow(x,s,.6,.33)
       }
     }
-    if (ride.length-ride.s<137) b.goal.place(0,ground(ride.length,level),ride.length)
-    if (best>1 && best<ride.length-2 && best-ride.s<94 && best>ride.s-9) {
-      b.record.place(W+.24,ground(best,level),best)
+    if (best>0 && best<ride.length-12) {
+      if (best-ride.s<94 && best>ride.s-9) b.record.place(0,ground(best,level),best)
+      this.accents.record(ride,best)
     }
+    this.accents.render(ride,finishAge,b.coin,b.gem)
+    if (ride.length-ride.s<137) b.goal.place(0,ground(ride.length,level),ride.length)
   }
 
-  update(ride:Ride,t:number,best:number,camera?: T.Camera,lobby=false,lean=false) {
+  update(ride:Ride,t:number,best:number,camera?: T.Camera,lobby=false,lean=false,finishAge=0) {
     this.lean=lean
     this.weather.quality(lean)
-    if (this.level!==ride.level || !this.bed) {
+    if (this.level!==ride.level) {
       this.level = ride.level
       this.weather.change(ride.level)
-      this.piste.geometry.dispose()
-      this.bed = groom(ride.length,ride.level)
-      this.piste.geometry = this.bed.geometry
     }
     this.weather.uniforms.clock.value = t
     this.weather.uniforms.lobby.value = lobby ? 1 : 0
@@ -334,9 +428,23 @@ export class World {
     // distance in the ride so the result screen can show its rewards.
     const origin = this.origin = lobby ? 0 : ride.s
     this.sea.position.z = -origin
-    const {stride,start,geometry} = this.bed
-    const first = Math.max(0,floor(ride.s-13-start))
-    geometry.setDrawRange(first*stride,(lean?110:150)*stride)
+    this.ice.visible = false
+    if(!lobby){
+      this.bed.update(ride.s,ride.level,lean)
+      if(this.iceLevel!==ride.level) {
+        const patches=icePatches(ride)
+        this.ice.geometry.dispose()
+        this.ice.geometry=patches.geometry
+        this.iceLevel=ride.level
+        this.iceStride=patches.stride
+      }
+      let i=0
+      while(i<ride.ice.length && ride.ice[i].s<ride.s-12-ICE_LENGTH/2)i++
+      let j=i
+      while(j<ride.ice.length && ride.ice[j].s<ride.s+(lean?74:105)+ICE_LENGTH/2)j++
+      this.ice.visible=j>i
+      this.ice.geometry.setDrawRange(i*this.iceStride,(j-i)*this.iceStride)
+    }
     if (camera) {
       camera.updateMatrixWorld()
       this.projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse)
@@ -347,10 +455,13 @@ export class World {
     this.piste.visible = !lobby
     const yaw = lobby && camera ? Math.atan2(camera.position.x,camera.position.z) : 0
     this.horizon(origin,t,lobby,yaw)
-    if (lobby) this.welcome(t,yaw)
+    if (lobby) {
+      this.accents.mesh.visible = false
+      this.welcome(t,yaw)
+    }
     else {
       this.resort(ride.s,t)
-      this.track(ride,t,best)
+      this.track(ride,t,best,finishAge)
     }
     for(const batch of this.all) batch.commit()
   }
@@ -367,7 +478,7 @@ function batchesFor(scene:T.Scene,weather:Weather) {
     tree:row(tree,12), rock:row(S.crag(),52), snowman:row(S.snowFriend(),1),
     post:row(S.marker(),54), rail:row(S.rail(),54), flag:row(S.gateFlag(),18),
     towers:row(S.tower(),6), cable:row(wires(wireY,cableHalf,14,0,.36,.041),3), car:row(S.cableCar(),3),
-    ramp:row(S.jump(),4), record:row(S.recordPole(),1), goal:row(S.goal(W),1),
+    ramp:row(S.jump(),4), record:row(S.recordLine(W),1), goal:row(S.goal(W),1),
     coin:row(S.pickup('coin'),40,toy), gem:row(S.pickup('gem'),10,toy),
     boost:row(S.pickup('boost'),4,toy), magnet:row(S.pickup('magnet'),4,toy),
     chest:row(S.pickup('chest'),3,toy),

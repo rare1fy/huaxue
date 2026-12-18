@@ -180,8 +180,11 @@ void main(){
       fog = .49*smoothstep(12.,80.,dist);
     #endif
     #ifdef TOY
-      col += .18*albedo;
-      col += .29*pow(max(0.,dot(N,normalize(L+v))),25.);
+      float amber = step(.91,albedo.r)*step(.19,albedo.g)*step(albedo.b,.26);
+      float band = max(0.,1.-abs(dot(N,v)-.81)*9.);
+      col += .19*albedo;
+      col += vec3(.28,.18,.046)*amber*band*band;
+      col += .34*pow(max(0.,dot(N,normalize(L+v))),25.);
     #endif
     #ifdef PEAK
       col = mix(col,horizon,.17+.52*(1.-smoothstep(-6.,22.,p.y)));
