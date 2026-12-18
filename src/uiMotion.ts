@@ -21,6 +21,13 @@ const currencies=['tickets','coins','gems','chests','doubles'] as const
 const icons=['ticket','coin','gem','box','rocket']
 interface Award { icon:string; amount:number; born:number; x:number; y:number }
 
+// A route change can happen between two pointer events in the same frame.
+// Only the HUD that painted the current route knows where its actions are.
+export function inputReady(g:Game,hud:{inputRevision:number;panelBlocked:boolean}){
+  return g.active&&g.opening<0&&g.returning<0&&g.showcase<0&&
+    g.upgradeAt!==g.t&&hud.inputRevision===g.inputRevision&&!hud.panelBlocked
+}
+
 export class UiMotion {
   private game?:Game
   private scope=''
@@ -104,6 +111,12 @@ export class UiMotion {
   rowCenter(id:string,y:number){this.sources.set(id,y)}
 
   get age(){return this.quiet?10:this.now-this.enteredAt}
+
+  get panelBlocked(){
+    // Match the outgoing sheet's cubic fade. On close, let it disappear
+    // before exposing the page. On swap the incoming sheet takes over sooner.
+    return !this.quiet&&!!(this.current||this.previous)&&this.age<(this.transition==='close'?.13:.09)
+  }
 
   updateSheet(g:Game,sheet?:Sheet){
     const old=this.current

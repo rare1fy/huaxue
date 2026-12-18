@@ -4,7 +4,7 @@ import { Meta, type Sheet, type Summary } from './meta'
 import { platform } from './platform'
 import { Sound } from './audio'
 import { SLED_NAMES } from './sled'
-import { FINISH_SECONDS, Pickups, TITLE_BEATS, TITLE_SECONDS, type Prize } from './motion'
+import { BANK_START, BANK_SPAN, FINISH_SECONDS, Pickups, RETURN_COVER, TITLE_BEATS, TITLE_SECONDS, type Prize } from './motion'
 
 export const HEROES=['雪球','阿柴','水手熊','小白兔','阿栗','橘团','小狐狸','奶糖','小钳']
 export const HERO_IDS=['penguin','shiba','bear','bunny','red_panda','cat','fox','puppy','crab'] as const
@@ -21,6 +21,18 @@ export class Game {
   t=0
   age=0
   preview=false
+  replayCover=0
+  readonly reduced=typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches
+  inputRevision=0
+  returning=-1
+  payout?:{coins:number,gems:number,stopped:boolean}
+  launchPower=0
+  launchAim=0
+  fullDrawAt=-10
+  landStrength=1
+  landedTricks=0
+  private fullDraw=false
+  private airborneTricks=0
   opening=-1
   showcase=-1
   showAge=0
@@ -32,6 +44,8 @@ export class Game {
   upgradeIndex=-1
   lastRun=0
   passedAt=-10
+  private racePaused=0
+  get raceTime(){return this.t-this.racePaused}
   // The stop animation starts before the results are credited. Keep the
   // previous record here so saving the new best cannot restart the effect.
   get recordAge(){
@@ -94,6 +108,10 @@ export class Game {
   get lobby(){return this.mode==='home'||this.mode==='garage'||(this.mode==='result'&&this.ride.phase!=='stop')}
   get paused(){return !this.active||!!this.panel}
   setMode(m:Mode){
+    this.inputRevision++
+    this.payout=undefined
+    this.returning=-1
+    this.fullDraw=false;this.fullDrawAt=-10
     this.mode=m;this.age=0;this.waveTime=-10;this.stack=[];this.power=this.aim=this.steer=this.flip=this.yaw=0
     this.noticeUntil=this.toastUntil=0;this.pressed=''
   }
@@ -104,13 +122,15 @@ export class Game {
     else this.say('未能保存，进度仅在本次有效')
   }
   say(s:string){this.toast=s;this.toastUntil=this.t+1.65}
-  pop(s:string){this.notice=s;this.noticeUntil=this.t+1.04}
+  pop(s:string){this.notice=s;this.noticeUntil=this.raceTime+1.04}
   show(id:string){
+    this.inputRevision++
     if(id==='empty'||id==='funds'||id==='short')this.sound.play('error')
     this.panelAge=0;this.stack.push(id);this.steer=this.flip=this.power=this.aim=0
   }
   back(){
     if(this.panel){
+      this.inputRevision++
       this.stack.pop()
       if(this.panel==='short' && this.d.coins>=upgradePrice(this.stage,this.d.upgrades[this.stage]))this.stack.pop()
       if(this.panel==='empty' && this.d.tickets>=this.ticketCost)this.stack.pop()
@@ -123,9 +143,14 @@ export class Game {
     else return
   }
   home(){
+    // The wallet was already credited in settle. These values only drive
+    // the flight and counter on the first visit back to the upgrade screen.
+    const stopped=this.ride.phase==='stop'
+    const receipt=this.mode==='result'&&!this.reduced?this.summary():undefined
     this.double=false;this.stake=1
     this.ride=new Ride(this.d.level,this.d.upgrades)
     this.setMode('home')
+    if(receipt)this.payout={stopped,coins:Math.min(receipt.coins,this.d.coins),gems:Math.min(receipt.gems,this.d.gems)}
   }
   ready(level=this.d.level){
     this.setMode('ready');this.double=this.double&&this.d.doubles>0&&this.d.upgrades[3]>0
@@ -140,7 +165,9 @@ export class Game {
       this.sound.play('error')
       this.power=this.aim=0;this.say('再向下拉一点，松开发射');return
     }
-    this.ride=r;this.jumps=0;this.pickups.reset()
+    this.ride=r;this.jumps=0;this.racePaused=0;this.pickups.reset()
+    this.launchPower=this.power;this.launchAim=this.aim
+    this.landStrength=1;this.airborneTricks=this.landedTricks=0
     for(const k of Object.keys(this.impulse) as (keyof typeof this.impulse)[])this.impulse[k]=-10
     this.previous=this.target
     this.lastRun=this.d.lastDistance[r.level]||0
@@ -178,6 +205,7 @@ export class Game {
     this.d.coins-=price;this.raise(i)
   }
   private raise(i:number){
+    this.inputRevision++
     this.before=this.d.upgrades.slice()
     const rank=++this.d.upgrades[i]
     this.upgradeAt=this.t;this.upgradeIndex=i
@@ -187,7 +215,7 @@ export class Game {
       return
     }
     if(this.mode==='home'||this.mode==='ready')this.ride=new Ride(this.ride.level,this.d.upgrades,this.double)
-    this.say(upgrades[i]+'  Lv.'+gearLevel(i,rank))
+    if(this.mode!=='home'||this.panel||this.reduced)this.say(upgrades[i]+'  Lv.'+gearLevel(i,rank))
     if(i!==3&&rank%5===0){this.stage=i;this.show('rank')}
   }
   private ad(action:string){
@@ -209,7 +237,13 @@ export class Game {
   }
   act(id:string){
     const d=this.d,r=this.ride
-    if(!id||this.showcase>=0||this.opening>=0)return
+    if(!id||this.showcase>=0||this.opening>=0||this.returning>=0)return
+    if((id==='rocket'||id==='jump')&&(this.mode!=='run'||this.paused))return
+    if(this.mode==='result'&&!this.panel&&!this.reduced&&(id==='home'||id==='back')){
+      this.returning=0;this.inputRevision++;this.sound.play('click');return
+    }
+    if(this.panel||id==='heroes'||id==='sleds')this.inputRevision++
+    this.payout=undefined
     this.tapId=id;this.tapTime=this.t
     this.sound.play('click')
     switch(id){
@@ -317,7 +351,15 @@ export class Game {
       if(this.panel==='empty' && this.d.tickets>=this.ticketCost)this.back()
     }
     this.sound.set(this.d.sound,this.d.music,this.active&&!(this.mode==='run'&&this.paused),!this.lobby,this.mode==='run'&&!this.paused?this.ride.speed:0)
-    if(this.paused)return
+    if(this.paused){
+      if(this.mode==='run'||this.mode==='outcome')this.racePaused+=dt
+      return
+    }
+    if(this.returning>=0){
+      this.returning+=dt
+      if(this.returning>=RETURN_COVER)this.home()
+      return
+    }
     if(this.showcase>=0){
       const prev=this.showAge
       this.showAge+=dt
@@ -338,11 +380,26 @@ export class Game {
     const prev=this.age
     this.age+=dt
     const r=this.ride
+    if(this.mode==='ready'){
+      if(this.power<.9)this.fullDraw=false
+      if(!this.fullDraw&&this.power>=.999){
+        this.fullDraw=true;this.fullDrawAt=this.t
+        this.sound.play('gem')
+        if(this.d.haptic)platform.vibrate()
+      }
+    }
+    if(this.payout){
+      for(let i=0;i<3;i++){
+        const beat=BANK_START+BANK_SPAN*i/2
+        if(prev<beat&&this.age>=beat)this.sound.play(i===2&&this.payout.gems?'gem':'coin')
+      }
+      if(this.age>=BANK_START+BANK_SPAN+.24)this.payout=undefined
+    }
     if(this.mode==='run'||this.mode==='outcome')this.pickups.tick(dt,this.chime)
     if(this.mode==='run'){
       r.step(dt,this.steer,this.flip)
       if(this.previous>0&&r.distance>this.previous&&this.passedAt<0){
-        this.passedAt=this.t
+        this.passedAt=this.raceTime
         if(r.phase==='run'&&r.length-r.s>12)this.sound.play('reward')
       }
       if(Math.abs(this.steer)>.5&&!r.airborne)this.sound.play('turn')
@@ -354,13 +411,18 @@ export class Game {
         }
         if(kind==='stop')continue
         this.sound.play(kind)
-        if(kind==='land'||kind==='trick'||kind==='magnet'||kind==='revive')this.impulse[kind]=this.t
-        if(kind==='rocket'||kind==='boost'||kind==='revive')this.impulse.rocket=this.t
+        if(kind==='land'||kind==='trick'||kind==='magnet'||kind==='revive')this.impulse[kind]=this.raceTime
+        if(kind==='rocket'||kind==='boost'||kind==='revive')this.impulse.rocket=this.raceTime
         if(['crash','rocket','launch','finish','land'].includes(kind)&&this.d.haptic)platform.vibrate()
-        if(kind==='trick')this.pop('空翻  × '+value)
+        if(kind==='trick'){this.airborneTricks=value;this.pop('空翻  × '+value)}
         if(kind==='magnet')this.pop('磁铁吸附')
-        if(kind==='ramp'||kind==='jump'){this.jumps++;this.impulse.jump=this.t}
-        if(kind==='land'&&value>.7)this.pop('腾空 '+value.toFixed(1)+' 秒')
+        if(kind==='ramp'||kind==='jump'){this.jumps++;this.impulse.jump=this.raceTime;this.airborneTricks=0}
+        if(kind==='land'){
+          this.landedTricks=this.airborneTricks
+          this.landStrength=Math.min(1.35,.46+value*.4+this.landedTricks*.32)
+          if(this.landedTricks)this.pop('空翻 ×'+this.landedTricks+'  ·  稳稳落地')
+          else if(value>.7)this.pop('腾空 '+value.toFixed(1)+' 秒')
+        }
       }
       if(r.phase!=='run')this.setMode('outcome')
     }else if(this.mode==='outcome'){

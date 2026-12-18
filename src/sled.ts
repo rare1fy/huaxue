@@ -3,6 +3,7 @@ import { makeAcnhMat } from './clay';
 import { ground, MIN_POWER, type Ride } from './ride';
 import { Sculpt } from './worldSculpt';
 import { finishSlide } from './raceFx';
+import { ease, releasePull, unit } from './motion';
 import { gearTier } from './progression';
 import { fitGuard, fitMotors, motors, slings } from './equipment';
 
@@ -204,16 +205,68 @@ function posts(tier: number) {
 function sling(tier: number) {
   const g = new Sculpt();
   const trim = slings[tier], w = .051 + tier*.007;
-  g.pad(0, 0, 0, w, .5, .027, trim.rubber, .17, 12);
-  g.pad(.018, 0, .021, .009, .495, .009, trim.thread, .28, 8);
+  // Thread and rubber share cross-sections, so the stitching stays seated
+  // throughout a transverse wave. End caps sit inside the posts and cradle.
+  function cord(x: number, z: number, width: number, depth: number, color: number, n = 6) {
+    const rings: [number, number, number][] = [[-.5, 0, color]];
+    for (let i = 0; i <= 12; i++) rings.push([i / 12 - .5, width, color]);
+    rings.push([.5, 0, color]);
+    g.loft(x, 0, z, rings, n, .27, depth / width);
+  }
+  cord(0, 0, w, .027, trim.rubber, 8);
+  cord(.018, .023, .009, .009, trim.thread);
   if (tier) for (const side of sides) {
-    g.pad(-w*.69, 0, side*.021, .012, .49, .011, trim.thread, .39, 8);
+    cord(-w*.69, side*.021, .012, .011, trim.thread);
     g.pad(0, side*.439, 0, w+.008, .046, .041, trim.collar, .28, 8);
-    if (tier>=2) g.pad(side*(w+.012), 0, 0, .019, .487, .022, trim.thread, .39, 8);
+    if (tier>=2) cord(side*(w+.012), 0, .019, .022, trim.thread);
     if (tier>=3) g.pad(0, side*.402, 0, w+.019, .01, .046, 0xffc53b, .32, 8);
-    if (tier===4) g.pad(0, 0, side*.029, .009, .47, .009, trim.cap, .42, 8);
+    if (tier===4) cord(0, side*.029, .009, .009, trim.cap);
   }
   return carved(g);
+}
+
+// Both rubber bands instance this geometry. A moving glint and a pair of
+// standing waves use its original position/color buffers, with pinned ends.
+class Tension {
+  private readonly pos: T.BufferAttribute;
+  private readonly tint: T.BufferAttribute;
+  private readonly rest: Float32Array;
+  private readonly color: Uint8Array;
+  private power = 0;
+  private clock = 0;
+  private recoil = 0;
+  subtle = false;
+
+  constructor(geo: T.BufferGeometry) {
+    this.pos = (geo.getAttribute('position') as T.BufferAttribute).setUsage(T.DynamicDrawUsage);
+    this.tint = (geo.getAttribute('color') as T.BufferAttribute).setUsage(T.DynamicDrawUsage);
+    this.rest = new Float32Array(this.pos.array);
+    this.color = new Uint8Array(this.tint.array);
+  }
+
+  update(power: number, clock: number, recoil = 0) {
+    if (power <= .78) clock = 0;
+    if (power === this.power && recoil === this.recoil && clock === this.clock) return;
+    this.power = power;
+    this.clock = clock;
+    this.recoil = recoil;
+    const hot = ease((power - .78) / .22);
+    const glint = (clock * 1.56 % 1) * 1.48 - .24;
+    const vibration = this.subtle ? .28 * hot : hot;
+    const bow = .036 * (1 - power) * Math.min(1, power * 8) + recoil + .015 * vibration * sin(41 * clock);
+    const flutter = .023 * vibration * sin(54 * clock) - .56 * recoil;
+    const p = this.pos.array, c = this.tint.array;
+    for (let i = 0; i < this.rest.length; i += 3) {
+      const y = this.rest[i + 1], weight = 1 - 4 * y * y;
+      p[i + 2] = this.rest[i + 2] + weight * (bow + y * 2 * flutter);
+      const shine = Math.max(0, 1 - Math.abs(y + .5 - glint) * 4.8);
+      const f = hot * (.115 + shine * .83) + power * .056;
+      c[i] = this.color[i] + f * (255 - this.color[i]);
+      c[i + 1] = this.color[i + 1] + f * (188 + 55 * shine - this.color[i + 1]);
+      c[i + 2] = this.color[i + 2] + f * (44 + 119 * shine - this.color[i + 2]);
+    }
+    this.pos.needsUpdate = this.tint.needsUpdate = true;
+  }
 }
 
 function cradle(tier: number) {
@@ -241,23 +294,28 @@ const RUNNER = .431 * .87, BACK = .777 * .86;
 class Tail {
   readonly origin = new T.Vector3();
   readonly socket = new T.Vector3();
+  dx = 0;
+  dz = 0;
   tier = 0;
   readonly right = new T.Vector3();
   readonly turn = new T.Euler(0, 0, 0, 'YXZ');
   readonly rotation = new T.Quaternion();
   readonly back = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), PI);
-  update(r: Ride) {
+  update(r: Ride, power: number, aim: number) {
+    const pull = r.phase === 'run' && !r.revived ? releasePull(r.time, power) : 0;
+    this.dx = -.70 * aim * pull;
+    this.dz = 1.35 * pull;
     this.turn.set(-r.pitch, PI + r.yaw, -r.roll, 'YXZ');
     this.rotation.setFromEuler(this.turn).multiply(this.back);
     this.origin.set(0, .173 - .82, .67 * .86).applyQuaternion(this.rotation);
-    this.origin.x += r.x;
+    this.origin.x += r.x + this.dx;
     this.origin.y += r.h + .82;
-    this.origin.z -= r.s;
+    this.origin.z += this.dz - r.s;
     const motor = motors[this.tier];
     this.socket.set(0, motor.y - .82, motor.z * .86).applyQuaternion(this.rotation);
-    this.socket.x += r.x;
+    this.socket.x += r.x + this.dx;
     this.socket.y += r.h + .82;
-    this.socket.z -= r.s;
+    this.socket.z += this.dz - r.s;
     this.right.set(1, 0, 0).applyQuaternion(this.rotation);
   }
 }
@@ -300,7 +358,7 @@ class Tracks {
 
   update(r: Ride, tail: Tail, lean: boolean, finishAge: number) {
     const finish = r.phase === 'finish', t = finish ? finishAge : 0;
-    const s = r.s + finishSlide(t), clock = r.time + t;
+    const s = r.s - tail.dz + finishSlide(t), clock = r.time + t;
     const turn = Math.min(1, Math.max(0, (t - .18) / .73));
     const yaw = finish ? PI * turn * turn * (3 - 2 * turn) : r.yaw;
     const floor = finish ? ground(s, r.level) : 0;
@@ -313,7 +371,7 @@ class Tracks {
       this.count = Math.min(this.count + 1, TRAIL);
     }
     const a = this.history[this.head];
-    a.x = air && !finish ? tail.origin.x : r.x;
+    a.x = air && !finish ? tail.origin.x : r.x + tail.dx;
     a.s = s;
     a.y = finish ? floor + clearance : air ? tail.origin.y : r.h;
     a.z = air && !finish ? tail.origin.z : -s;
@@ -330,7 +388,9 @@ class Tracks {
       const p = this.history[(this.head - i + TRAIL) % TRAIL];
       const age = clock - p.time;
       if (age > 1 || s - p.s > 14) break;
-      const alpha = Math.min(1 - age, 1 - i / limit, 1 - (s - p.s) / 14);
+      // Retire the airborne wake at touchdown before it curls across the rider.
+      const wake = p.air ? Math.max(0, 1 - (air ? age * 1.62 : age * 4.8) ** 2) : 1;
+      const alpha = wake * Math.min(1 - age, 1 - i / limit, 1 - (s - p.s) / 14);
       const wave = p.air ? sin(p.time * 13) * Math.min(.14, age * .86) : 0;
       const height = p.air ? 0 : p.ice ? .032 : .019;
       const w = p.air ? .107 * alpha : p.boost ? .089 * alpha : .051;
@@ -395,13 +455,13 @@ class Ripples {
     for (const wave of this.waves) wave.age = 2;
   }
 
-  pulse(r: Ride, radius: number, air: boolean, warm = false, delay = 0) {
+  pulse(r: Ride, radius: number, air: boolean, warm = false, delay = 0, x = r.x, s = r.s) {
     const wave = this.waves[this.cursor];
     this.cursor = (this.cursor + 1) % BURSTS;
     wave.age = -delay;
     wave.duration = air ? .36 : .275;
-    wave.x = r.x;
-    wave.s = r.s;
+    wave.x = x;
+    wave.s = s;
     wave.radius = radius;
     wave.air = air;
     wave.warm = warm;
@@ -443,7 +503,7 @@ class Ripples {
 
 const MAX_DUST = 280;
 const { random } = Math;
-const POWDER = 0, EMBER = 1, STAR = 2, PAPER = 3, WIND = 4;
+const POWDER = 0, EMBER = 1, STAR = 2, PAPER = 3, WIND = 4, ICE = 5;
 const festival = [0xff5728, 0xffbc0a, 0x16c3c5, 0xfc709c, 0x338cf5, 0xffed87];
 class Spray {
   private readonly pool = Array.from({ length: MAX_DUST }, () => ({
@@ -463,6 +523,9 @@ class Spray {
   private flakes = 0;
   private ignite = -10;
   private inAir = false;
+  private airVy = 0;
+  private airTime = 0;
+  private ice = false;
   private phase: Ride['phase'] = 'ready';
   private coins = 0;
   private salute = 0;
@@ -520,8 +583,14 @@ class Spray {
             float ribbon=abs(cos(shape.w*9.42));
             alpha=1.-smoothstep(.68,.86,max(a.x/(.16+.49*ribbon),a.y));
             rgb*=.69+.37*ribbon;
-          } else {
+          } else if(shape.x<4.5){
             alpha=1.-smoothstep(.65,.98,a.x*13.+a.y);
+          } else {
+            // Two facets catch the light as a chip tumbles off the runner.
+            float edge=a.x*1.65+a.y;
+            alpha=1.-smoothstep(.78,1.,edge);
+            float facet=smoothstep(-.08,.08,dot(p,shape.yz)+a.y*.19);
+            rgb=mix(rgb,vec3(.96,1.,1.),max(facet,smoothstep(.6,.88,edge)));
           }
           gl_FragColor=vec4(rgb,col.a*min(1.,alpha));
           #include <colorspace_fragment>
@@ -542,6 +611,9 @@ class Spray {
     this.rate = this.plume = this.wind = this.flakes = 0;
     this.ignite = -10;
     this.inAir = r.airborne;
+    this.airVy = r.vy;
+    this.airTime = r.time;
+    this.ice = r.onIce;
     this.mesh.visible = false;
     this.geo.setDrawRange(0, 0);
     this.ripples.clear();
@@ -577,11 +649,11 @@ class Spray {
     }
   }
 
-  private snow(r: Ride, side: number, strength: number, burst: boolean) {
+  private snow(r: Ride, side: number, strength: number, burst: boolean, dx = 0, dz = 0) {
     const x = side * (.383 + random() * .09), z = burst ? random() - .5 : .21 + random() * .29;
     const granule = random() < .6;
-    const p = this.emit(POWDER, r.x + cos(r.yaw) * x + sin(r.yaw) * z, r.h + .08 + random() * .09,
-      -r.s - x * sin(r.yaw) + z * cos(r.yaw), .22 + random() * .19,
+    const p = this.emit(POWDER, r.x + dx + cos(r.yaw) * x + sin(r.yaw) * z, r.h + .08 + random() * .09,
+      dz - r.s - x * sin(r.yaw) + z * cos(r.yaw), .22 + random() * .19,
       granule ? .035 + random() * .09 : .12 + random() * .16, granule ? 0xfffffe : 0xf5fbff);
     p.vx = r.vx * .43 + side * (.55 + random() * (1.26 + strength * 2.42));
     p.vy = (granule ? 1.4 : .38) + random() * (1.08 + strength * 1.52);
@@ -591,10 +663,51 @@ class Spray {
     p.age = burst ? random() * .069 : random() * .02;
   }
 
-  private burst(r: Ride, strong: boolean) {
-    const count = (strong ? 52 : 26) * (this.lean ? .62 : 1);
-    for (let j = 0; j < count; j++) this.snow(r, j % 2 ? 1 : -1, strong ? 1.43 : .92, true);
-    this.ripples.pulse(r, strong ? 1.64 : 1.18, false);
+  private launch(r: Ride, power: number, aim: number) {
+    // Draw a pair of short fans along the actual swept launch bed. Mist
+    // settles by the posts while the faster grains scatter away from the bow.
+    const count = Math.round((16 + 38 * power) * (this.lean ? .6 : 1));
+    for (let i = 0; i < count; i++) {
+      const side = i % 2 ? 1 : -1;
+      const along = random(), mist = i % 3 === 0;
+      const x = -.7 * aim * power * along + side * (.36 + .19 * random());
+      const z = 1.35 * power * along + random() * .42;
+      const p = this.emit(POWDER, x, .065, z, .16 + random() * .15,
+        mist ? .24 + .32 * power : .044 + .099 * random(), mist ? 0xd6f2ff : 0xfaffff);
+      p.vx = side * (.86 + random() * (1.15 + 3.75 * power)) + aim * power;
+      p.vy = (mist ? .66 : 1.22) + random() * power * (mist ? 1.27 : 2.48);
+      p.vz = (random() - .35) * (1.7 + power * 2.1);
+      p.gravity = mist ? 6 : 12;
+      p.alpha = mist ? .43 : .96;
+      p.age = Math.max(0, r.time - .065 * (1 - along));
+    }
+    this.ripples.pulse(r, .68 + 1.08 * power, false, false, .032, 0, 0);
+    if (power > .48) this.ripples.pulse(r, .64 + .91 * power, true, false, .097);
+  }
+
+  private landing(r: Ride, force: number) {
+    // Hard grains leave at contact. A broader, slower skirt then pushes
+    // outward along the two rails, with a shorter, glassier crest on ice.
+    const count = Math.round((16 + force * 39) * (this.lean ? .61 : 1));
+    const ca = cos(r.yaw), sa = sin(r.yaw);
+    for (let i = 0; i < count; i++) {
+      const side = i % 2 ? 1 : -1, along = random() * 1.12 - .56;
+      const x = side * (RUNNER + random() * .12);
+      const mist = i % (r.onIce ? 5 : 3) === 0, chip = r.onIce && !mist;
+      const p = this.emit(mist ? POWDER : chip ? ICE : POWDER,
+        r.x + ca * x + sa * along, r.h + .09, -r.s - sa * x + ca * along,
+        .19 + .11 * random() + .12 * force,
+        mist ? .22 + force * .25 : (chip ? .105 : .044) + random() * .1,
+        chip ? 0x42bbfc : mist ? 0xcdecff : 0xffffff);
+      p.vx = r.vx * .45 + side * (.9 + random() * (1 + force * 3.7));
+      p.vy = (mist ? .54 : 1.14) + random() * force * (mist ? 1.68 : 3.1);
+      p.vz = -r.speed * (mist ? .19 : .62) + along * (1.7 + force * 3.55);
+      p.gravity = mist ? 6.1 : 13;
+      p.alpha = mist ? .51 : .98;
+      p.age = mist ? -.024 - random() * .046 : random() * .021;
+      if (chip) p.spin = side * (6 + 8 * random());
+    }
+    this.ripples.pulse(r, .62 + force * 1.32, false);
   }
 
   private party(r: Ride, stage: number) {
@@ -650,7 +763,7 @@ class Spray {
   }
 
   private impact(r: Ride) {
-    this.burst(r, true);
+    this.landing(r, 1);
     const count = this.lean ? 10 : 17;
     for (let i = 0; i < count; i++) {
       const a = PI * 2 * i / count;
@@ -664,12 +777,9 @@ class Spray {
     }
   }
 
-  private events(r: Ride) {
+  private events(r: Ride, power: number, aim: number) {
     if (r.phase === 'run') {
-      if (this.phase === 'ready' && r.time < .15) {
-        this.burst(r, r.speed > 14);
-        this.ripples.pulse(r, 1.54, true, false, .04);
-      }
+      if (this.phase === 'ready' && r.time < .15 && !r.revived) this.launch(r, power, aim);
       if (r.tricks > this.tricks) {
         this.perfect = true;
         this.glints(r, 9, 0xffab15);
@@ -683,7 +793,11 @@ class Spray {
             this.snow(r, j % 2 ? 1 : -1, ramp ? .95 : .47, true);
           if (ramp) this.glints(r, 5, 0xffb935);
         } else {
-          this.burst(r, true);
+          // Ride zeroes vertical velocity at contact. Use the final descent
+          // sample, half a frame of gravity and the local piste gradient.
+          const slope = 2 * (ground(r.s + .25, r.level) - ground(r.s - .25, r.level));
+          const impact = -this.airVy + 11.5 * Math.min(.08, r.time - this.airTime) + r.speed * slope;
+          this.landing(r, unit((impact - 6) / 8 + .12 * unit(r.speed / 25)));
           if (this.perfect) {
             this.ripples.pulse(r, 2.06, false, true, .069);
             this.glints(r, 7, 0xffcb31);
@@ -715,6 +829,10 @@ class Spray {
       if (r.phase === 'crash') this.impact(r);
     }
     this.inAir = r.airborne;
+    if (r.airborne) {
+      this.airVy = r.vy;
+      this.airTime = r.time;
+    }
     this.phase = r.phase;
     this.boost = r.boost; this.shield = r.shield; this.magnet = r.magnet;
     this.tricks = r.tricks; this.coins = r.coins; this.chests = r.chests;
@@ -722,30 +840,40 @@ class Spray {
 
   private flow(r: Ride, dt: number, tail: Tail) {
     const skid = Math.min(1, Math.abs(r.vx) / 9);
+    const glide = unit(r.speed / 4);
     if (!r.airborne) {
-      this.rate += dt * (16 + r.speed * 1.55 + 38 * skid) * (r.onIce ? .28 : 1);
+      this.rate += dt * (16 * glide + r.speed * 1.55 + 31 * skid) * (r.onIce ? .17 : 1);
       for (; this.rate >= 1; this.rate--) {
-        for (const side of sides) this.snow(r, side, skid * (side * r.vx < 0 ? 1.15 : .36), false);
+        for (const side of sides) this.snow(r, side, skid * (side * r.vx < 0 ? 1.15 : .36), false, tail.dx, tail.dz);
       }
-      // A hard carve throws icy glints and a broad skirt of displaced snow
-      // from the outside runner, separating the two edges even at full tilt.
-      if (skid > .34 || r.onIce) {
-        this.flakes += dt * (r.onIce ? 21 : 31 * skid);
+      // On fresh ice both edges bite, then the outside edge carries the fan.
+      // Use a single stream with different shapes for the snow and ice crest.
+      if (skid > .23 || r.onIce) {
+        const bite = r.onIce && !this.ice;
+        if (bite) this.flakes += glide * (this.lean ? 4 : 8);
+        this.flakes += dt * (r.onIce ? 19 * glide + 37 * skid : 41 * skid);
+        const ca = cos(r.yaw), sa = sin(r.yaw);
         for (; this.flakes >= 1; this.flakes--) {
-          const side = r.onIce ? (random()<.5 ? 1 : -1) : -Math.sign(r.vx);
-          const glint = r.onIce || random() < .28;
-          const p = this.emit(glint ? STAR : POWDER, r.x + side * .51, r.h + .14,
-            .31 - r.s, .23 + .14 * random(), glint ? .156 : .26 + .14 * random(),
-            glint ? 0x8ae8ff : 0xdaf4ff);
-          p.vx = side * (1.4 + skid * 2.3);
-          p.vy = .86 + random() * 1.96;
-          p.vz = -r.speed * .69;
-          p.gravity = 8.8;
-          p.spin = side * 4;
-          p.alpha = glint ? .96 : .46;
+          const side = r.onIce && (bite || random() > .94 * skid) ? (random() < .5 ? 1 : -1) : -Math.sign(r.vx);
+          const glint = random() < (r.onIce ? .24 : .09);
+          const x = side * .449, z = bite ? random() - .5 : .11 + .32 * random();
+          const force = bite ? 1 : .19 + .81 * skid;
+          const p = this.emit(glint ? STAR : r.onIce ? ICE : POWDER,
+            r.x + tail.dx + x * ca + z * sa, r.h + .107, tail.dz - r.s - x * sa + z * ca,
+            .21 + .15 * random(), glint ? .2 + .1 * force :
+              r.onIce ? .09 + .084 * random() + .072 * force : .174 + .244 * force + .125 * random(),
+            glint ? 0x95efff : r.onIce ? 0x31b4ff : 0xd7efff);
+          p.vx = r.vx * .24 + side * (1.12 + random() * (1.72 + 2.44 * force));
+          p.vy = .76 + random() * (1.05 + 1.76 * force);
+          p.vz = -r.speed * (.4 + random() * .37);
+          p.gravity = r.onIce ? 11.6 : 8.8;
+          p.spin = side * (glint ? 4 : 7 + random() * 8);
+          p.angle = side * random() * .96;
+          p.alpha = glint || r.onIce ? .96 : .47;
         }
       }
     }
+    this.ice = r.onIce;
     if (r.boost > 0) {
       const ignition = Math.max(0, 1 - (r.time - this.ignite) / .26);
       this.plume += dt * 94;
@@ -801,11 +929,11 @@ class Spray {
     }
   }
 
-  update(r: Ride, dt: number, tail: Tail, lean: boolean, finishAge: number) {
+  update(r: Ride, dt: number, tail: Tail, lean: boolean, finishAge: number, power: number, aim: number) {
     this.lean = lean;
     if (dt > 0) {
       this.advance(dt);
-      this.events(r);
+      this.events(r, power, aim);
       if (r.phase === 'run') this.flow(r, lean ? dt * .61 : dt, tail);
       if (r.phase === 'finish') this.finale(r, dt, finishAge);
     }
@@ -881,6 +1009,7 @@ export class Effects {
   private slingTier = 0;
   private poles = posts(0);
   private band = sling(0);
+  private tension = new Tension(this.band.geometry);
   private readonly bands = [this.band, this.band.clone()];
   private pad = cradle(0);
   private readonly markers: T.InstancedMesh;
@@ -894,6 +1023,11 @@ export class Effects {
   private previous?: Ride;
   private finishAge = 0;
   private tick = 0;
+  private contactTime = 0;
+  private detachedAt = -1;
+  private detachX = 0;
+  private detachYaw = 0;
+  private detachSpeed = 0;
 
   constructor(scene: T.Scene) {
     this.launcher.add(this.poles, ...this.bands, this.pad);
@@ -908,10 +1042,10 @@ export class Effects {
     this.spray.mesh.visible = this.spray.ripples.mesh.visible = false;
   }
 
-  private equip(r: Ride) {
+  private equip(r: Ride, launcherVisible: boolean) {
     const launcher = gearTier(0, r.upgrades[0] ?? 0);
     const boost = gearTier(3, r.upgrades[3] ?? 0);
-    if (launcher !== this.slingTier) {
+    if (launcherVisible && launcher !== this.slingTier) {
       this.slingTier = launcher;
       this.launcher.clear();
       this.poles.geometry.dispose();
@@ -920,6 +1054,7 @@ export class Effects {
       this.poles = posts(launcher);
       this.pad = cradle(launcher);
       this.band = this.bands[0] = sling(launcher);
+      this.tension = new Tension(this.band.geometry);
       this.bands[1] = this.band.clone();
       this.launcher.add(this.poles, ...this.bands, this.pad);
     }
@@ -930,7 +1065,8 @@ export class Effects {
     }
   }
 
-  private pull(x: number, y: number, z: number, yaw = 0) {
+  private pull(x: number, y: number, z: number, yaw = 0, force = 0, recoil = 0) {
+    this.tension.update(force, this.tick, recoil);
     this.pad.position.set(x, y, z);
     this.pad.rotation.y = yaw;
     for (const sign of sides) {
@@ -940,9 +1076,46 @@ export class Effects {
       end.sub(start);
       start.addScaledVector(end, .5);
       band.scale.y = end.length();
-      band.scale.x = band.scale.z = Math.max(.77, 1.14 - .132*band.scale.y);
+      band.scale.x = band.scale.z = Math.max(.72, 1.14 - .132 * band.scale.y - .053 * force);
       band.quaternion.setFromUnitVectors(this.stem, end.normalize());
     }
+  }
+
+  private release(r: Ride, power: number, aim: number) {
+    if (r.revived || r.phase !== 'run' || r.time > .98) {
+      this.pull(0, .667, 0);
+      return;
+    }
+    // Keep contact until the actual rear edge clears the posts. Interpolate
+    // the crossing within a frame, including a whole pull-and-release between
+    // two draws. The resulting damped oscillation uses ride time throughout.
+    if (this.detachedAt < 0) {
+      const x = r.x + this.tail.dx + BACK * sin(r.yaw);
+      const z = -r.s + this.tail.dz + BACK * cos(r.yaw);
+      if (z > 0) {
+        this.contactTime = r.time;
+        this.pull(x, .222, z, r.yaw, power * unit(z / (BACK + 1.35 * power)));
+        return;
+      }
+      const prev = this.pad.position;
+      const yaw0 = this.contactTime ? this.pad.rotation.y : -.39 * aim;
+      const x0 = this.contactTime ? prev.x : -.70 * aim * power + BACK * sin(yaw0);
+      const z0 = this.contactTime ? prev.z : 1.35 * power + BACK * cos(yaw0);
+      const interval = Math.max(1 / 120, r.time - this.contactTime);
+      const frac = z0 / (z0 - z);
+      this.detachedAt = this.contactTime + frac * interval;
+      this.detachX = x0 + frac * (x - x0);
+      this.detachYaw = yaw0 + frac * (r.yaw - yaw0);
+      this.detachSpeed = Math.min(23, (z0 - z) / interval);
+    }
+    const t = Math.max(0, r.time - this.detachedAt);
+    const frequency = 25 + 7 * power, damping = 8.6 + 1.4 * power;
+    const decay = Math.exp(-damping * t);
+    const wave = sin(frequency * t) * decay;
+    const hold = cos(frequency * t) * decay + wave * damping / frequency;
+    const ripple = (.049 + .108 * power) * decay * sin(frequency * t * 1.48);
+    this.pull(this.detachX * hold, .667 - .445 * hold, -wave * this.detachSpeed / frequency,
+      this.detachYaw * hold, 0, ripple);
   }
 
   private predict(r: Ride, power: number, aim: number) {
@@ -988,15 +1161,21 @@ export class Effects {
   }
 
   update(r: Ride, dt: number, power: number, aim: number, ready: boolean, active: boolean, lean = false,
-      finishAge?: number, home = false, homeWidth = 1, homeMix = home ? 1 : 0, reveal = 1): void {
-    this.tick += dt;
-    if (home || ready || active) this.equip(r);
+      finishAge?: number, home = false, homeWidth = 1, homeMix = home ? 1 : 0, reveal = 1,
+      launchPower = 0, launchAim = 0): void {
+    this.tick += dt * (lean ? .65 : 1);
     this.launcher.visible = reveal > .001 && (home || ready || active && r.s < 8);
+    if (home || ready || active) this.equip(r, this.launcher.visible);
+    this.tension.subtle = lean;
     this.launcher.position.z = homeMix ? -.30 * homeMix : 0;
     this.launcher.position.y = -.77 * (1 - reveal);
     this.launcher.scale.set(1 + (homeWidth - 1) * homeMix, .6 + .4 * reveal, 1);
     this.markers.visible = ready && power >= MIN_POWER;
-    if (active) this.tail.update(r);
+    if (this.previous !== r || ready) {
+      this.detachedAt = -1;
+      this.contactTime = 0;
+    }
+    if (active) this.tail.update(r, launchPower, launchAim);
     this.flames.visible = active && r.phase === 'run' && r.boost > 0;
     if (this.flames.visible) {
       this.flames.position.copy(this.tail.socket);
@@ -1012,11 +1191,10 @@ export class Effects {
       this.pull(.172 * homeMix + .67 * sweep, .225, -.348 * homeMix + BACK * turn, -.26 * homeMix - .56 * sweep);
     } else if (ready) {
       const yaw = -aim * .39;
-      this.pull(-aim * power * .70 + BACK * sin(yaw), .222, power * 1.35 + BACK * cos(yaw), yaw);
+      this.pull(-aim * power * .70 + BACK * sin(yaw), .222, power * 1.35 + BACK * cos(yaw), yaw, power);
       if (this.markers.visible) this.predict(r, power, aim);
     } else if (this.launcher.visible) {
-      const spring = cos(r.time * 32) * Math.exp(-r.time * 9);
-      this.pull(0, .667, spring * .59);
+      this.release(r, launchPower, launchAim);
     }
     if (this.previous !== r || !active && (this.tracks.mesh.visible || this.spray.mesh.visible)) {
       this.tracks.clear();
@@ -1026,7 +1204,7 @@ export class Effects {
     this.finishAge = r.phase === 'finish' ? finishAge ?? this.finishAge + dt : 0;
     if (active) {
       this.tracks.update(r, this.tail, lean, this.finishAge);
-      this.spray.update(r, Math.min(dt, .075), this.tail, lean, this.finishAge);
+      this.spray.update(r, Math.min(dt, .075), this.tail, lean, this.finishAge, launchPower, launchAim);
     } else {
       this.tracks.mesh.visible = this.spray.mesh.visible = this.spray.ripples.mesh.visible = false;
     }

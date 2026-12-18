@@ -1,11 +1,12 @@
 import * as T from 'three'
-import { ground, METRES, type Ride, type TrackItem } from './ride'
+import { ground, HALF_WIDTH, METRES, type Ride, type TrackItem } from './ride'
 
 const { PI, sin, cos } = Math
 const sides = [-1, 1] as const
 const unit = (v: number) => Math.min(1, Math.max(0, v))
 const smooth = (v: number) => v * v * (3 - 2 * v)
 const gold = 0xffab08, cyan = 0x02dafa, honey = 0xffdf45, white = 0xfffdf0
+const blue = 0x1379ff
 const festival = [0xff4051, 0xffaa00, 0x00bdb9, 0xff6094, 0x5380ff, 0xffdc20]
 const pointsX = Float32Array.from({length:8}, (_,i) => cos(i*PI*.25))
 const pointsY = Float32Array.from({length:8}, (_,i) => sin(i*PI*.25))
@@ -60,11 +61,11 @@ class Strokes {
 
   // Each successive pair is a cross-section. The first pair of a new
   // stroke never connects to the end of the preceding one.
-  pair(x: number, y: number, s: number, dx: number, dy: number, color: number, alpha: number, first: boolean) {
+  pair(x: number, y: number, s: number, dx: number, dy: number, color: number, alpha: number, first: boolean, ds = 0) {
     const i = this.count
     if (i + 2 > MAX_VERTICES) return
-    this.points.setXYZ(i, x + dx, y + dy, -s)
-    this.points.setXYZ(i + 1, x - dx, y - dy, -s)
+    this.points.setXYZ(i, x + dx, y + dy, -s - ds)
+    this.points.setXYZ(i + 1, x - dx, y - dy, -s + ds)
     const c = this.tint(color)
     this.colors.setXYZW(i, c.r, c.g, c.b, alpha)
     this.colors.setXYZW(i + 1, c.r, c.g, c.b, alpha * .66)
@@ -124,6 +125,12 @@ export class RaceFx extends Strokes {
   private lastRace = 0
   private crashAt = -1
   private recordAt = -1
+  private recordX = 0
+  private takeoffTricks = 0
+  private inAir = false
+  private landedAt = -1
+  private landedS = 0
+  private landedX = 0
   private x = 0
   private y = 0
   private s = 0
@@ -137,12 +144,22 @@ export class RaceFx extends Strokes {
       for (const f of this.flights) f.live = false
       this.cursor = 0
       this.crashAt = -1
-      this.recordAt = -1
+      this.recordAt = this.landedAt = -1
+      this.inAir = false
       this.clock = t
     } else {
       // Paused runs freeze at the simulation time, even if UI time advances.
       this.clock += r.phase === 'run' ? r.time - this.lastRace : Math.max(0, Math.min(.08, t - this.lastT))
     }
+    if (r.phase !== 'run' || r.airborne) {
+      this.landedAt = -1
+      if (!this.inAir) this.takeoffTricks = r.tricks
+    } else if (this.inAir && r.tricks > this.takeoffTricks) {
+      this.landedAt = r.time
+      this.landedS = r.s
+      this.landedX = r.x
+    }
+    this.inAir = r.phase === 'run' && r.airborne
     this.lastT = t
     this.lastRace = r.time
     if (r.phase !== 'crash') this.crashAt = -1
@@ -249,47 +266,110 @@ export class RaceFx extends Strokes {
     }
   }
 
-  record(r: Ride, best: number) {
-    if (r.phase !== 'run' || r.distance <= best*METRES) return
-    if (this.recordAt < 0) this.recordAt = r.time
-    const age = r.time - this.recordAt
-    if (age > .36) return
-    // The burst travels just outside the runners. Keep the centre open for
-    // the next pickups, even when the record is broken at rocket speed.
+  // Light propagates along the painted line itself, even if we fly over it.
+  private seam(x: number, y: number, s: number, t: number, reach: number) {
+    if (t < 0 || t >= 1) return
+    const head = 1 - .86 * (1 - t) ** 3, tail = smooth(t)
     for (const side of sides) {
-      for (let i = 0; i < (this.lean ? 2 : 4); i++) {
-        const t = (age - i*.017)/.30
-        if (t < 0 || t > 1) continue
-        const lift = 1 - (1-t)**2
-        const x = r.x + side*(.42 + lift*(.51 + .16*i))
-        const y = r.h + .31 + (1.38 - .15*i)*sin(t*PI*.85)
-        const s = r.s + .19 - .45*t
-        const fade = 1 - t*t
-        const a = side*(i*1.21 + t*3.4)
-        if (i%2 === 0) {
-          this.star(x,y,s,(.075+.109*sin(t*PI))*fade,i===2?white:cyan,fade,a)
-        } else {
-          const dx = .031*cos(a), dy = .031*sin(a)
-          this.pair(x+dy*2,y-dx*2,s,dx,dy,white,fade,true)
-          this.pair(x-dy*2,y+dx*2,s,dx,dy,cyan,fade,false)
+      for (let j = 0; j <= 4; j++) {
+        const k = j / 4, w = sin(PI * k)
+        const offset = reach * (tail + k * (head - tail))
+        this.pair(x + side * offset, y, s, 0, .038 * w, j === 2 ? white : cyan,
+          (1 - t * t) * w, j === 0, .18 * w)
+      }
+    }
+  }
+
+  // The leading edge cuts up and out from the runner. Its shorter echo
+  // stays with the sled after the painted line drops behind the camera.
+  private cut(r: Ride, t: number, echo: boolean) {
+    if (t < 0 || t >= 1) return
+    const start = smooth(unit((t - .28) / .72)), end = 1 - .87 * (1 - t) ** 3
+    const alpha = (1 - t ** 3) * (echo ? .81 : 1), steps = this.lean ? 6 : 10
+    for (const side of sides) {
+      for (let pass = 0; pass < (echo ? 1 : 2); pass++) {
+        for (let j = 0; j <= steps; j++) {
+          const k = j / steps, u = start + (end - start) * k
+          const x = r.x + side * (.39 + (echo ? 1.25 : 1.65) * u)
+          const y = r.h + .12 + (echo ? .46 : .96) * u ** 3
+          const s = r.s - .26 - (echo ? .28 : 0) - .78 * u - .52 * t
+          const w = (echo ? .056 : .116) * sin(PI * k) * (1 - .32 * t)
+          const width = pass ? w * .37 : w
+          this.pair(x, y + (pass ? w * .36 : 0), s, -side * u * u * width, width,
+            pass ? white : k > (echo ? .43 : .78) ? cyan : blue, alpha, j === 0)
+          if (pass && j === steps) this.star(x, y, s, .18 * alpha, blue, alpha, side * t)
         }
       }
     }
   }
 
-  plant(r: Ride, age: number, x: number, y: number) {
-    // Time comes from the outcome animation. Simulation time is frozen
-    // after the sled stops, including the transition to the reward card.
-    const t = unit((age-.32)/.42)
-    if (t<=0 || t>=1) return
-    const count = this.lean ? 6 : 11
-    for (let j=0; j<count; j++) {
-      const a=j*2.4, spread=(1-(1-t)**2)*(.18+.26*(j%4)/3)
-      const h=.095+t*(1.51+.15*(j%3))-1.6*t*t
-      this.star(x+spread*cos(a),y+h,r.s+spread*sin(a),
-        (.049+.027*(j%3))*sin(t*PI),j%2?0x50d9ff:white,1-t*t,a+t)
+  record(r: Ride, best: number) {
+    if (r.phase !== 'run' || r.distance <= best * METRES) return
+    if (this.recordAt < 0) {
+      // Also recover the crossing for a preview starting mid-run.
+      const over = r.s - best - 1 / METRES
+      this.recordAt = Math.max(0, r.time - Math.max(0, over) / Math.max(.52, r.speed))
+      this.recordX = r.x - r.vx * (r.time - this.recordAt)
     }
-    this.star(x,y+1.011,r.s-.058,.164*sin(PI*t),honey,1-t*t,.41*t)
+    const age = r.time - this.recordAt
+    if (age >= .5) return
+    if (age < .24) this.seam(this.recordX, ground(best, r.level) + .083, best, age / .24, 3.1)
+    this.cut(r, age / .39, false)
+    if (!this.lean) this.cut(r, (age - .11) / .39, true)
+  }
+
+  plant(r: Ride, age: number, x: number, y: number) {
+    // The pole hits at .32s. Follow the outcome clock after physics stops.
+    const t = (age - .32) / .43
+    if (t < 0 || t >= 1) return
+    this.seam(x, y + .083, r.s, t * 1.6, 1.37)
+    const head = 1 - (1 - unit(t * 2.6)) ** 2, tail = smooth(unit(t * 1.36))
+    for (let j = 0; j <= 4; j++) {
+      const u = j / 4
+      this.pair(x, y + .075 + .93 * (tail + u * (head - tail)), r.s - .057,
+        .052 * sin(PI * u), 0, j > 2 ? white : cyan, 1 - t, j === 0)
+    }
+    this.star(x, y + .075 + .93 * head, r.s - .067, .224 * sin(PI * t), honey, 1 - t * t, t * .83)
+  }
+
+  // Sample the signed rotation directly so the stroke also tracks reversed
+  // flips, variable frame rates and a frozen pose in the gallery.
+  private flip(r: Ride) {
+    const angle = Math.abs(r.pitch)
+    const fade = unit((angle - .47) * 1.7) * unit((2 * PI - .31 - angle) * 1.43)
+    if (fade <= 0) return
+    const steps = this.lean ? 7 : 12, span = Math.min(2.9, angle)
+    for (const side of sides) {
+      for (let j = 0; j <= steps; j++) {
+        const u = j / steps, a = r.pitch - Math.sign(r.pitch) * span * (1 - u)
+        const down = sin(a), up = cos(a), width = .079 * fade * u
+        const x = r.x + side * (1.23 - .43 * down)
+        const y = r.h + .89 + up, s = r.s - .95 * down
+        this.pair(x, y, s, -side * down * width, up * width,
+          u < .67 ? gold : j === steps ? white : honey, (1 - (1 - u) ** 2) * fade, j === 0, -down * width)
+        if (j === steps) this.star(x, y, s, .138 * fade, honey, fade, a)
+      }
+    }
+  }
+
+  private landing(r: Ride) {
+    const t = (r.time - this.landedAt) / .42
+    if (t >= 1) {
+      this.landedAt = -1
+      return
+    }
+    const distance = r.s - this.landedS + .35, length = Math.min(3.4, distance)
+    const fade = 1 - t * t, steps = this.lean ? 4 : 7
+    for (const side of sides) {
+      for (let j = 0; j <= steps; j++) {
+        const k = j / steps, s = r.s - .3 - length * k
+        const x = r.x + (this.landedX - r.x) * k * length / distance
+        const y = ground(s, r.level) + .068
+        const width = .121 * fade * sin(PI * k)
+        this.pair(x + side * (.4 + .69 * k * k), y, s, width, 0,
+          k < .3 ? white : k < .6 ? honey : gold, fade, j === 0)
+      }
+    }
   }
 
   private impact(r: Ride, age: number) {
@@ -315,8 +395,43 @@ export class RaceFx extends Strokes {
     }
   }
 
+  private tape(r: Ride, age: number) {
+    const ended = r.phase === 'finish'
+    if (ended && age >= .57) return
+    const t = ended ? unit(age / .57) : 0
+    const y = ground(r.length, r.level)
+    const fade = 1 - smooth(unit((t - .59) / .41))
+    // Each half stays anchored to its own post. Take up the slack on
+    // contact, carry the split ends forward, then let them peel sideways.
+    const contact = ended ? 1 : smooth(unit(1 - (r.length - r.s) / 1.02))
+    const reel = 1 - (1 - t) ** 3
+    for (const side of sides) {
+      const span = HALF_WIDTH + .29 - side * r.x
+      const steps = this.lean ? 12 : 21
+      for (let i = 0; i <= steps; i++) {
+        const k = i / steps
+        const offset = k * k * k
+        const curl = t * 13 + k * 8 + side
+        const end = offset * contact
+        const x = side * (HALF_WIDTH + .29) - side * span * k +
+          side * reel * end * Math.min(span * .88, 3.45 + .27 * sin(curl))
+        const s = r.length + end * (.76 + 3.95 * reel + .38 * t * sin(curl))
+        const sag = .11 * (1 - (x / (HALF_WIDTH + .29)) ** 2)
+        const lift = 1 - sag + end * (.13 + t * (3.97 - 3.2 * t) + .37 * t * cos(curl))
+        const twist = end * reel * (1.4 + 1.5 * sin(curl))
+        this.pair(x, y + lift, s, 0, .095 * cos(twist), 0xfa4652, fade, !i, .095 * sin(twist))
+      }
+      if (ended && t < .62) {
+        const u = t / .62
+        this.star(r.x + side * (.6 + 1.75 * reel), y + .98 + .69 * u,
+          r.length + .73 + 3.2 * reel, .26 * sin(PI * u), honey, 1 - u * u, side * u)
+      }
+    }
+  }
+
   private finish(r: Ride, age: number, h: number) {
     const dist = r.length - r.s
+    this.tape(r, age)
     if (r.phase !== 'finish') {
       if (dist < 40 && dist > 3) {
         const beat = this.clock * 3.2
@@ -376,7 +491,11 @@ export class RaceFx extends Strokes {
     const s = r.s + (finish ? finishSlide(age) : 0)
     const h = finish ? ground(s, r.level) : r.h
     for (const f of this.flights) if (f.live) this.collect(f, r, s, h, coin, gem)
-    if (r.phase === 'run' && r.magnet > 0) this.field(r)
+    if (r.phase === 'run') {
+      if (r.magnet > 0) this.field(r)
+      if (r.airborne) this.flip(r)
+      else if (this.landedAt >= 0) this.landing(r)
+    }
     if (r.phase === 'crash') this.impact(r, this.clock - this.crashAt)
     if (r.length - r.s < 40) this.finish(r, age, h)
     this.end()

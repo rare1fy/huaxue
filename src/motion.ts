@@ -1,7 +1,13 @@
 export const TITLE_SECONDS=1.35
 export const TITLE_BEATS=[.26,.366,.472,.578,.736]
 export const FINISH_SECONDS=2.16
+export const RETURN_COVER=.14
+export const RETURN_REVEAL=.22
+export const BANK_START=.51
+export const BANK_SPAN=.28
 export const unit=(x:number)=>Math.max(0,Math.min(1,x))
+export const releasePull=(seconds:number,power:number)=>power*(1-unit(seconds/.105))**3
+export const bankProgress=(seconds:number)=>unit((seconds-BANK_START)/BANK_SPAN)
 export function ease(t:number){
   t=unit(t)
   return t*t*(3-2*t)

@@ -85,7 +85,7 @@ function jump(g:Game,level:number,shot:'ramp'|'air'|'flip'|'land') {
   }
 }
 
-function finalStretch(g:Game,shot:'chest'|'gate'|'finish') {
+export function finalStretch(g:Game,shot:'chest'|'gate'|'finish') {
   g.d.upgrades=[30,30,0,4]
   const r=run(g,0)
   const coin=r.items.find(i=>i.kind==='coin'&&i.y===undefined)!

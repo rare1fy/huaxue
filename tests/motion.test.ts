@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Game } from '../src/game';
 import type { Sheet } from '../src/meta';
 import { Pickups } from '../src/motion';
-import { UiMotion } from '../src/uiMotion';
+import { inputReady, UiMotion } from '../src/uiMotion';
 
 describe('Pickups', () => {
   it('holds every same-frame prize until arrival and chimes once per item', () => {
@@ -112,16 +112,19 @@ function ui() {
   const g = {
     mode: 'home', stack: [] as string[],
     get panel() { return this.stack[this.stack.length - 1] || ''; },
+    active: true, inputRevision: 0, opening: -1, returning: -1, showcase: -1, upgradeAt: -10,
     t: 0, preview: false, pressed: '', tapTime: -1, tapId: '',
     d: { coins: 0, gems: 1, tickets: 0, chests: 0, doubles: 0 },
   } as Game;
+  const hud = { inputRevision: -1, get panelBlocked() { return motion.panelBlocked; } };
   function draw(frame: number, sheet?: Sheet) {
     g.t = frame / 30;
     motion.begin(g);
     motion.updateSheet(g, sheet);
+    hud.inputRevision = g.inputRevision;
   }
   draw(0);
-  return { motion, g, draw };
+  return { motion, g, hud, draw };
 }
 
 function panel(active = 0): Sheet {
@@ -133,6 +136,79 @@ function panel(active = 0): Sheet {
 }
 
 describe('UiMotion', () => {
+  it('blocks a second tap on the old HUD before opening, swapping and closing a panel', () => {
+    const { g, hud, draw } = ui();
+    expect(inputReady(g, hud)).toBe(true);
+    g.stack.push('test');
+    g.inputRevision++;
+    expect(inputReady(g, hud)).toBe(false);
+    draw(1, panel());
+    expect(inputReady(g, hud)).toBe(false);
+    draw(4, panel());
+    expect(inputReady(g, hud)).toBe(true);
+
+    // A tab switch keeps the same route name and stack depth.
+    g.inputRevision++;
+    expect(inputReady(g, hud)).toBe(false);
+    draw(5, panel(1));
+    draw(7, panel(1));
+    expect(inputReady(g, hud)).toBe(false);
+    draw(8, panel(1));
+    expect(inputReady(g, hud)).toBe(true);
+
+    g.stack.pop();
+    g.inputRevision++;
+    expect(inputReady(g, hud)).toBe(false);
+    draw(9);
+    draw(12);
+    expect(inputReady(g, hud)).toBe(false);
+    draw(13);
+    expect(inputReady(g, hud)).toBe(true);
+  });
+
+  it('rejects stale racing controls immediately on pause and waits for the overlay to clear', () => {
+    const { g, hud, draw } = ui();
+    g.mode = 'run';
+    draw(1);
+    expect(inputReady(g, hud)).toBe(true);
+    g.stack.push('pause');
+    g.inputRevision++;
+    expect(inputReady(g, hud)).toBe(false);
+    draw(2, panel());
+    draw(6, panel());
+    expect(inputReady(g, hud)).toBe(true); // The pause menu itself must work.
+    g.stack.pop();
+    g.inputRevision++;
+    draw(7);
+    expect(inputReady(g, hud)).toBe(false);
+    draw(13);
+    expect(inputReady(g, hud)).toBe(true);
+  });
+
+  it('keeps showcase, return and background frames noninteractive', () => {
+    const { g, hud } = ui();
+    g.showcase = 0;
+    expect(inputReady(g, hud)).toBe(false);
+    g.showcase = -1;
+    g.returning = 0;
+    expect(inputReady(g, hud)).toBe(false);
+    g.returning = -1;
+    g.active = false;
+    expect(inputReady(g, hud)).toBe(false);
+    g.active = true;
+    expect(inputReady(g, hud)).toBe(true);
+  });
+
+  it('accepts another ordinary upgrade as soon as the new price is displayed', () => {
+    const { g, hud, draw } = ui();
+    draw(1);
+    expect(inputReady(g, hud)).toBe(true);
+    g.upgradeAt = g.t;
+    expect(inputReady(g, hud)).toBe(false);
+    draw(2);
+    expect(inputReady(g, hud)).toBe(true);
+  });
+
   it('compresses on press, rebounds across neutral at 30 fps and settles', () => {
     const { motion, g, draw } = ui();
     g.pressed = 'claim';
@@ -228,6 +304,7 @@ describe('UiMotion', () => {
     const next = panel(1);
     draw(2, next);
     expect(motion.quiet).toBe(true);
+    expect(motion.panelBlocked).toBe(false);
     expect(motion.current?.sheet).toBe(next);
     expect(motion.previous).toBeUndefined();
     expect(motion.age).toBeGreaterThan(1);

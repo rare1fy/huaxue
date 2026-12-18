@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Game, type Mode } from '../src/game';
+import { Replay } from '../src/replay';
+import { bankProgress, releasePull } from '../src/motion';
 import { MAX_TICKETS } from '../src/meta';
 import { gearLevel, upgradePrice } from '../src/progression';
 import { ground, HALF_WIDTH, MIN_POWER } from '../src/ride';
@@ -52,6 +54,119 @@ function tapRow(game: Game, icon: string) {
   expect(row?.id, game.panel + ' / ' + icon).toBeTruthy();
   game.act(row!.id!);
 }
+
+describe('feedback clocks and wallet presentation', () => {
+  it('signals a full draw once per pull and keeps launch position through the mode change', () => {
+    const g = new Game();
+    const sound = vi.spyOn(g.sound, 'play');
+    g.act('go');
+    g.power = 1;
+    g.update(.02);
+    const at = g.fullDrawAt;
+    for (const power of [1, .97, 1, .94, 1]) {
+      g.power = power;
+      g.update(.04);
+      expect(g.fullDrawAt).toBe(at);
+    }
+    g.power = .75;
+    g.update(.03);
+    g.power = 1;
+    g.update(.03);
+    expect(sound.mock.calls.filter(([id]) => id === 'gem')).toHaveLength(2);
+    g.aim = -.65;
+    g.fire();
+    expect(g).toMatchObject({ mode:'run', launchPower:1, launchAim:-.65, power:0, aim:0 });
+    expect(releasePull(0, g.launchPower)).toBe(1);
+    expect(releasePull(.105, g.launchPower)).toBe(0);
+  });
+
+  it('holds the record, notifications and boost while the pause menu is open', () => {
+    const g = new Game();
+    g.d.best[1] = 4;
+    g.d.upgrades[3] = 1;
+    g.act('go');
+    fire(g);
+    for (let i=0; i<30 && g.passedAt<0; i++) g.update(1/60);
+    expect(g.passedAt).toBeGreaterThan(0);
+    g.pop('雪箱  +1');
+    g.act('pause');
+    const rockets=g.ride.rockets;
+    g.act('rocket');
+    g.act('jump');
+    for (let i=0;i<100;i++) g.update(.05);
+    expect(g.ride.rockets).toBe(rockets);
+    expect(g.raceTime).toBeCloseTo(g.passedAt);
+    expect(g.noticeUntil-g.raceTime).toBeCloseTo(1.04);
+    g.act('back');
+    g.update(.05);
+    expect(g.ride.airborne).toBe(false);
+    expect(g.raceTime-g.passedAt).toBeCloseTo(.05);
+  });
+
+  it('shows the tripled receipt once and never increments the saved balance in flight', () => {
+    const g = new Game();
+    g.act('go');
+    fire(g);
+    runUntil(g,'result');
+    const base=g.summary().coins;
+    g.act('triple');
+    g.act('accept');
+    const paid=g.d.coins;
+    expect(paid).toBe(base*3);
+    g.act('home');
+    g.act('retry');
+    g.act('go');
+    expect(g.mode).toBe('result');
+    runUntil(g,'home');
+    expect(g.payout).toMatchObject({coins:paid,stopped:true});
+    for(let i=0; i<66; i++) {
+      g.update(1/60);
+      expect(g.d.coins).toBe(paid);
+    }
+    expect(g.payout).toBeUndefined();
+    expect(new Game().d.coins).toBe(paid);
+    expect(bankProgress(.5)).toBe(0);
+    expect(bankProgress(.65)).toBeCloseTo(.5);
+    expect(bankProgress(.8)).toBe(1);
+  });
+
+  it('cancels the presentation on upgrade without losing either reward type', () => {
+    const g = new Game();
+    g.act('go');
+    fire(g);
+    g.ride.gems=2;
+    crossFinish(g);
+    const balance=g.d.coins;
+    g.act('back');
+    runUntil(g,'home');
+    expect(g.payout).toMatchObject({coins:balance,gems:2,stopped:false});
+    g.update(.25);
+    g.act('up-0');
+    expect(g.payout).toBeUndefined();
+    expect(g.d.coins).toBe(balance-upgradePrice(0,0));
+    expect(new Game().d.gems).toBe(2);
+  });
+
+  it.each([20,30,60])('loops the real replay at %i Hz without saving any sample data', fps => {
+    const raw=JSON.stringify({coins:777,upgrades:[4,1,1,1],hero:3});
+    storage.raw=raw;
+    const g = new Replay();
+    const seen=new Set<string>();
+    let flips=0, deposits=0;
+    for (let i=0;i<34*fps;i++){
+      g.update(1/fps);
+      seen.add(g.mode+'-'+g.ride.phase);
+      if(g.landedTricks>0)flips++;
+      if(g.payout)deposits++;
+      if(i%fps===0)g.save();
+    }
+    expect(seen.has('result-stop')).toBe(true);
+    expect(seen.has('result-finish')).toBe(true);
+    expect(flips).toBeGreaterThan(0);
+    expect(deposits).toBeGreaterThan(fps);
+    expect(storage.raw).toBe(raw);
+  });
+});
 
 describe('launch, interruption and recovery', () => {
   it('can launch for free without tickets or rocket ownership', () => {
@@ -289,6 +404,7 @@ describe('tally and long-term progress', () => {
     expect(g.recordAge).toBeGreaterThan(.8);
     expect(cue.mock.calls.filter(([id])=>id==='trick')).toHaveLength(1);
     g.act('home');
+    runUntil(g,'home');
     expect(g.recordAge).toBe(-1);
     g.act('go');
     fire(g);

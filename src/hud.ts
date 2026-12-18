@@ -9,8 +9,8 @@ import iconsUri from './assets/icons.webp'
 import {UiMotion,clamp01,easeOut,popIn,type Layer} from './uiMotion'
 import type {Sheet} from './meta'
 import {drawSplashTitle} from './splashTitle'
-import {celebrateRecord, drawPickups, loadingTrack, powder, streaks, twinkles} from './overlayFx'
-import {arc,ease,pop,unit,FINISH_SECONDS,TITLE_SECONDS,type Prize} from './motion'
+import {bankFlight, celebrateRecord, drawPickups, loadingTrack, powder, streaks, twinkles} from './overlayFx'
+import {arc,ease,pop,unit,bankProgress,BANK_START,BANK_SPAN,RETURN_COVER,RETURN_REVEAL,FINISH_SECONDS,TITLE_SECONDS,type Prize} from './motion'
 
 const navy='#142c50', muted='#526888', paper='#fffaf4',gold='#ffcc3a',teal='#19a8b2',coral='#ed633d'
 const mint='#83e2c9',mintEdge='#3caf9d'
@@ -22,12 +22,31 @@ function image(url:string){
   img.src=url
   return {img,loaded}
 }
-const logo=image(logoUri),atlas=image(iconsUri)
-export const artReady=Promise.all([logo.loaded,atlas.loaded])
+const logo=image(logoUri)
+let iconSheet:HTMLCanvasElement|HTMLImageElement
+async function prepareIcons(){
+  const {img,loaded}=image(iconsUri)
+  await loaded
+  iconSheet=img
+  if(p.wx)return
+  // Drawing many differently sized crops can make the browser decode the
+  // entire WebP again on pickup and on return. Keep one raster at HUD scale.
+  const size=896
+  const sheet=makeCanvas(size,size)
+  const c=sheet.getContext('2d')
+  if(!c)return
+  if(img.decode)await img.decode().catch(()=>{})
+  c.imageSmoothingQuality='high'
+  c.drawImage(img,0,0,size,size)
+  iconSheet=sheet
+}
+export const artReady=Promise.all([logo.loaded,prepareIcons()])
 type Hit={id:string,x:number,y:number,w:number,h:number}
 export class Hud {
   canvas=makeCanvas(1,1)
   c=this.canvas.getContext('2d')!
+  inputRevision=-1
+  get panelBlocked(){return this.motion.panelBlocked||this.g?.returning>=0||!!this.g?.payout&&this.g.age<.095}
   hits:Hit[]=[]
   unit=1
   h=800
@@ -85,7 +104,7 @@ export class Hud {
     c.fillStyle=color;c.fillText(String(s),x,y,max)
   }
   private icon(key:string,x:number,y:number,size:number){
-    const i=ids[key]??6,img=atlas.img
+    const i=ids[key]??6,img=iconSheet
     const q=img.width/4
     if(!q)return
     this.c.drawImage(img,Math.round(i%4*q)+2,Math.round(Math.floor(i/4)*q)+2,q-4,q-4,x-size/2,y-size/2,size,size)
@@ -143,8 +162,16 @@ export class Hud {
     for(let i=0;i<3;i++){
       const [k,v,id]=stats[i],x=[117,221,326][i],w=[83,104,88][i]
       this.rect(x,y,w,32,18,paper,3)
-      const bump=this.motion.bump(i)
-      this.icon(k,x-w/2+17,y-3*bump,31+9*bump);this.label(pretty(v),x+12,y+1,18+3*bump,navy,w-35)
+      const amount=home&&g.payout&&!this.motion.quiet?(i===1?g.payout.coins:i===2?g.payout.gems:0):0
+      const elapsed=g.age-BANK_START,span=amount===1?0:BANK_SPAN
+      const progress=span?bankProgress(g.age):Number(elapsed>=0)
+      const pulse=amount?Math.max(arc(elapsed/.22),arc((elapsed-span)/.22)):0
+      const bump=Math.max(this.motion.bump(i),pulse)
+      const shown=v-Math.round(amount*(1-progress))
+      const cx=x-w/2+17
+      this.icon(k,cx,y-3*bump,31+9*bump)
+      this.label(pretty(shown),x+12,y+1,18+3*bump,navy,w-35)
+      if(amount)twinkles(this.c,cx,y,21,(elapsed-span)/.24,i===1?'#ffaa1c':teal)
       this.area(id,x,y,w,38)
     }
   }
@@ -187,7 +214,7 @@ export class Hud {
       const price=upgradePrice(i,n),enough=g.d.coins>=price
       const u=this.motion.quiet?1:pop((g.age-i*.047)/.35)
       const press=this.motion.press(id,false)
-      const dt=g.upgradeIndex===i?g.t-g.upgradeAt:10
+      const dt=g.upgradeIndex===i&&!this.motion.quiet?g.t-g.upgradeAt:10
       const bump=arc(dt/.33)
       const iy=cy+22*(1-u)+4*press
       const scale=1-.046*press+.035*bump
@@ -198,8 +225,10 @@ export class Hud {
       this.rect(0,0,w,h,22,paper,4)
       const y0=-h*.5
       this.label(upgradeNames[i],-21,y0+19,18,navy,52)
-      this.rect(27,y0+19,43,22,11,tint)
-      this.label('Lv.'+gearLevel(i,n),27,y0+19,14,'white',39)
+      const rank=arc((dt-.04)/.31)
+      this.rect(27,y0+19-rank,43+5*rank,22+4*rank,11,tint)
+      this.label('Lv.'+gearLevel(i,n),27,y0+19-rank,14+2*rank,'white',39+5*rank)
+      if(rank)twinkles(c,28,y0+19,19,(dt-.04)/.31,tint)
       const middle=y0+h*.38
       if(!i)this.sling(0,middle,s*.92+6*bump,tier)
       else if(i===1)this.icon('board',0,middle,s*1.21+7*bump)
@@ -210,7 +239,12 @@ export class Hud {
       const base=h*.5-29
       for(let k=0;k<5;k++){
         const on=k<=n%5
-        this.rect((k-2)*19,base-27,16,7+2*(k===n%5?bump:0),4,on?tint:'#dce5ed')
+        const px=(k-2)*19,py=base-27
+        if(k===n%5&&dt<.39){
+          const w=16*ease(dt/.22)
+          this.rect(px,py,16,7,4,'#dce5ed')
+          if(w>0)this.rect(px-8+w/2,py,w,7+4*bump,5,tint)
+        }else this.rect(px,py,16,7,4,on?tint:'#dce5ed')
       }
       const face=base+2*press,ink=enough?navy:muted
       this.rect(0,base+3,96,38,18,enough?mintEdge:'#bdccdb')
@@ -316,9 +350,18 @@ export class Hud {
     this.label('最远 '+g.target+' m   ·   '+Math.floor(100*g.target/(r.length*METRES))+'%',195,t+58,14,muted)
     this.btn('upgrades','',353,t+37,44,44,paper,18,'ski')
     const pull=g.power>0
-    this.label(pull?Math.round(g.power*100)+' %':'向下拉，松手出发',195,t+this.safe*.18,pull?36:25,navy,320,'center',5)
-    this.rect(195,t+this.safe*.18+35,218,17,10,paper,2)
-    this.progress(195,t+this.safe*.18+35,211,10,g.power,g.power>.85?gold:teal)
+    const full=g.power>=.999,age=g.t-g.fullDrawAt
+    const beat=full&&!this.motion.quiet?arc(age/.27):0
+    const cy=t+this.safe*.18
+    this.label(pull?Math.min(full?100:99,Math.round(g.power*100))+' %':'向下拉，松手出发',195,cy-4*beat,pull?36+7*beat:25,full?'#df512b':navy,320,'center',5)
+    this.rect(195,cy+35,218,17+4*beat,11,paper,2)
+    this.progress(195,cy+35,211,10+4*beat,g.power,full?coral:g.power>.85?gold:teal)
+    if(full&&!this.motion.quiet){
+      const u=(age*1.45)%1
+      if(u<.58)this.rect(105+180*u/.58,cy+33,26,3,2,'rgba(255,255,255,.76)')
+      twinkles(this.c,119,cy,25,age/.49,coral)
+      twinkles(this.c,271,cy,25,age/.49,coral)
+    }
     if(!pull){
       this.label('↓',195,t+this.safe*.51+6*Math.sin(g.t*4),43,coral,50,'center',5)
       this.label('滑动转向   ·   空中长按翻转',195,t+this.safe*.18+65,16,navy,300,'center',4)
@@ -399,9 +442,10 @@ export class Hud {
     }
     this.icon('heart',x,marker,27)
     this.label(Math.floor(f*100)+'%',x,top+h+26,15,navy,53,'center',4)
-    const elapsed=g.t-g.passedAt
+    const elapsed=g.raceTime-g.passedAt
     if(g.passedAt>=0&&elapsed<1.12){
-      const t=pop(elapsed/.24),y=this.top+this.safe*.215
+      const t=pop(elapsed/.24),y=this.top+119
+      if(!this.motion.quiet)twinkles(c,x,marker,24,elapsed/.46,'#279cdc')
       c.save();c.globalAlpha=unit((1.12-elapsed)/.23)
       this.label('新纪录！',195,y-14*(1-t),23+8*t,coral,190,'center',6)
       twinkles(c,110,y,30,elapsed/.6)
@@ -448,8 +492,8 @@ export class Hud {
     const g=this.g,r=g.ride,t=this.top,y=this.bottom-68,c=this.c
     const win=g.mode==='outcome'&&r.phase==='finish'
     const fade=win?ease((g.age-.58)/.3):0
-    const rush=Math.max(arc((g.t-g.impulse.rocket)/.84),arc(g.age/.48)*.54)
-    if(!this.motion.quiet&&g.mode==='run'&&!g.paused)streaks(c,this.h,g.t,rush)
+    const rush=Math.max(arc((g.raceTime-g.impulse.rocket)/.84),r.revived?0:arc(r.time/.56)*g.launchPower)
+    if(!this.motion.quiet&&g.mode==='run'&&!g.paused)streaks(c,this.h,r.time,rush,g.d.saver)
     if(fade<1){
       drawPickups(c,g.pickups,t,this.h,this.flightIcon)
       c.save()
@@ -469,27 +513,29 @@ export class Hud {
       return
     }
     if(g.mode!=='run')return
-    if(g.t<g.noticeUntil&&g.t-g.passedAt>1.1){
-      const elapsed=g.t-g.noticeUntil+1.04
+    const crossed=g.raceTime-g.passedAt<1.12
+    const notify=g.raceTime<g.noticeUntil
+    if(notify){
+      const elapsed=g.raceTime-g.noticeUntil+1.04
       const q=pop(elapsed/.19)
-      const cy=t+146+(1-q)*12-ease((elapsed-.68)/.36)*10
+      const cy=t+(crossed?163:143)+(1-q)*12-ease((elapsed-.68)/.36)*10
       c.save()
-      c.globalAlpha=unit((g.noticeUntil-g.t)/.19)
+      c.globalAlpha=unit((g.noticeUntil-g.raceTime)/.19)
       this.label(g.notice,195,cy,20+7*q,navy,330,'center',5)
       twinkles(c,115,cy,22,elapsed/.48)
       twinkles(c,275,cy,22,(elapsed-.04)/.48)
       c.restore()
     }
-    const msg=r.boost>0?'火箭加速  '+r.boost.toFixed(1)+' s':r.shield>0?'救援保护  '+r.shield.toFixed(1)+' s':r.magnet>0?'磁铁  '+r.magnet.toFixed(1)+' s':r.airborne?'按住翻转':g.d.runs===0&&g.age<2.2?'左右滑动转向':''
-    if(msg)this.label(msg,195,t+(g.t<g.noticeUntil?182:137),19,navy,280,'center',4)
+    const msg=r.boost>0?'火箭加速  '+r.boost.toFixed(1)+' s':r.shield>0?'救援保护  '+r.shield.toFixed(1)+' s':r.magnet>0?'磁铁  '+r.magnet.toFixed(1)+' s':notify||crossed?'':r.airborne?'按住翻转':g.d.runs===0&&g.age<2.2?'左右滑动转向':''
+    if(msg)this.label(msg,195,t+(crossed?notify?201:162:notify?182:137),19,navy,280,'center',4)
     this.btn('jump',r.airborne?'翻转':r.jumpCooldown>.1?r.jumpCooldown.toFixed(1):'跳跃',58,y,74,66,teal,20)
     if(g.d.upgrades[3]){
       this.btn('rocket','',332,y,74,66,r.rockets?gold:'#c7d5df',20,'rocket')
     this.rect(357,y+24,29,23,13,paper,2);this.label(r.rockets,357,y+25,15)
     }
-    const boostAge=g.t-g.impulse.rocket
+    const boostAge=g.raceTime-g.impulse.rocket
     if(g.d.upgrades[3])twinkles(c,332,y,41,boostAge/.51)
-    twinkles(c,58,y,42,(g.t-g.impulse.jump)/.41,'#49dcff')
+    twinkles(c,58,y,42,(g.raceTime-g.impulse.jump)/.41,'#49dcff')
     this.label(Math.round(r.speed*3.6)+' km/h',195,y-8,24+5*arc(boostAge/.42),navy,164,'center',4)
     if(r.airtime||r.tricks)this.label('滞空 '+r.airtime.toFixed(1)+' s  ·  '+r.tricks+' 圈',195,y+19,14,navy,184,'center',3)
   }
@@ -683,7 +729,7 @@ export class Hud {
     this.motion.begin(g)
     c.setTransform(this.canvas.width/390,0,0,this.canvas.height/this.h,0,0)
     c.clearRect(0,0,390,this.h)
-    if(g.opening>=0){this.sign();return}
+    if(g.opening>=0){this.inputRevision=-1;this.sign();return}
     const page=g.mode==='garage'||g.mode==='ready'||g.mode==='home'
     const shift=page&&!this.motion.quiet?(1-pop(g.age/.29))*(g.mode==='home'?0:16):0
     c.save()
@@ -710,12 +756,18 @@ export class Hud {
     if(!this.motion.quiet){
       if(this.seenMode!==g.mode){this.previousMode=this.seenMode;this.seenMode=g.mode}
       const win=g.mode==='outcome'&&g.ride.phase==='finish'
-      if(win&&g.age>FINISH_SECONDS-.21)powder(c,this.h,ease((g.age-FINISH_SECONDS+.21)/.21))
+      if(g.returning>=0)powder(c,this.h,ease(g.returning/RETURN_COVER))
+      else if(g.payout){
+        if(g.age<RETURN_REVEAL)powder(c,this.h,1-ease(g.age/RETURN_REVEAL))
+        bankFlight(c,this.top,this.safe,g.age,g.payout,g.d.saver,this.flightIcon)
+      }else if(win&&g.age>FINISH_SECONDS-.21)powder(c,this.h,ease((g.age-FINISH_SECONDS+.21)/.21))
       else if(g.mode==='result'&&g.ride.phase!=='stop'&&g.age<.26)powder(c,this.h,1-ease(g.age/.26))
       else if(g.age<.245&&g.mode==='home'&&this.previousMode==='ready'){
         powder(c,this.h,.84*(1-easeOut(g.age/.245)))
       }
+      if(g.replayCover>0)powder(c,this.h,g.replayCover)
     }
+    this.inputRevision=g.inputRevision
   }
   private seenMode=''
 }

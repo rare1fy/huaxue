@@ -4,22 +4,39 @@ import { animalReady } from './animals'
 import { Game, HERO_IDS } from './game'
 import { Stage } from './stage'
 import { artReady } from './hud'
+import { inputReady } from './uiMotion'
 
 function controls(g:Game,stage:Stage){
   const hud=stage.hud
   const keys=new Set<string>()
-  const contacts=new Map<number,{x:number,y:number,hit:string,mode:string,panel:string,travel:number}>()
+  const contacts=new Map<number,{x:number,y:number,hit:string,travel:number}>()
   const clamp=(x:number)=>Math.max(-1,Math.min(1,x))
-  let drag=-1, flip=-1
+  let drag=-1, flip=-1, revision=g.inputRevision
+  function syncInput(){
+    const ready=inputReady(g,hud)
+    // Cancel the entire gesture, even if its release lands on a new button
+    // with the same id or the same panel is reopened before the next frame.
+    if(revision!==g.inputRevision||(!ready&&(contacts.size||keys.size))){
+      revision=g.inputRevision
+      contacts.clear();keys.clear()
+      drag=flip=-1
+      g.pressed='';g.steer=g.flip=0
+    }
+    return ready
+  }
   p.pointer((type,px,py,id)=>{
-    const x=px/hud.unit,y=py/hud.unit
-    const hit=hud.hit(x,y)
     if(type==='down'){
       g.sound.unlock()
       if(g.skipOpening())return
-      contacts.set(id,{x,y,hit,mode:g.mode,panel:g.panel,travel:0})
+    }
+    if(!syncInput())return
+    const x=px/hud.unit,y=py/hud.unit
+    const hit=hud.hit(x,y)
+    if(type==='down'){
+      contacts.set(id,{x,y,hit,travel:0})
       g.pressed=hit
       if(hit==='jump'||hit==='rocket'){
+        if(g.mode!=='run'||g.paused)return
         if(hit==='jump'){flip=id;g.flip=1}
         g.act(hit)
       }else if(!hit&&!g.panel&&drag===-1){
@@ -32,8 +49,7 @@ function controls(g:Game,stage:Stage){
     const a=contacts.get(id)
     if(!a)return
     const dx=x-a.x,dy=y-a.y
-    const current=g.mode===a.mode&&g.panel===a.panel
-    if(id===drag&&current&&!g.panel){
+    if(id===drag&&!g.panel){
       if(g.mode==='ready'){
         g.power=Math.max(0,clamp(dy/Math.min(155,hud.safe*.2)))
         g.aim=clamp(-dx/133)
@@ -51,17 +67,18 @@ function controls(g:Game,stage:Stage){
     if(id===flip){g.flip=0;flip=-1}
     if(id===drag){
       drag=-1;g.steer=0;if(flip===-1)g.flip=0
-      if(current&&g.mode==='ready'&&type==='up')g.fire()
-      else if(current&&g.mode==='garage'&&!g.outfit&&type==='up'&&a.travel<8&&Math.abs(dy)<9&&
+      if(g.mode==='ready'&&type==='up')g.fire()
+      else if(g.mode==='garage'&&!g.outfit&&type==='up'&&a.travel<8&&Math.abs(dy)<9&&
         Math.abs(x-195)<122&&Math.abs(y-hud.top-hud.safe*.5)<hud.safe*.21)g.act('wave')
       else{g.aim=0;g.power=0}
-    }else if(type==='up'&&current&&hit&&a.hit===hit&&hit!=='jump'&&hit!=='rocket')g.act(hit)
+    }else if(type==='up'&&hit&&a.hit===hit&&hit!=='jump'&&hit!=='rocket')g.act(hit)
   })
   if(!p.wx){
     document.addEventListener('keydown',e=>{
       if(e.repeat)return
       g.sound.unlock()
       if(g.skipOpening()){e.preventDefault();return}
+      if(!syncInput())return
       keys.add(e.code)
       if(e.code==='Escape'){g.act('back');return}
       if(g.panel)return
@@ -84,14 +101,15 @@ function controls(g:Game,stage:Stage){
     window.addEventListener('blur',()=>{keys.clear();g.flip=g.steer=0})
   }
   return ()=>{
-    if(!g.paused&&g.mode==='run'&&drag===-1){
+    if(syncInput()&&!g.paused&&g.mode==='run'&&drag===-1){
       g.steer=Number(keys.has('ArrowRight')||keys.has('KeyD'))-Number(keys.has('ArrowLeft')||keys.has('KeyA'))
     }
   }
 }
 async function start(){
   if(!p.wx)await new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())))
-  const g=new Game()
+  const replay=!p.wx&&location.search==='?replay=1'&&!location.hash
+  const g=replay?(await import('./replay')).startReplay():new Game()
   // Warm audio only inside a trusted gesture, even during shader compilation.
   const unlock=()=>{g.sound.set(g.d.sound,g.d.music,true);g.sound.unlock()}
   if(!p.wx)document.addEventListener('pointerdown',unlock,{once:true})
@@ -99,16 +117,26 @@ async function start(){
   await Promise.all([artReady,animalReady(HERO_IDS[g.hero]),stage.prepare(g)])
   if(!p.wx){
     await Promise.all([document.fonts.load('800 28px Round','雪湾'),document.fonts.load('800 24px Latin','123')])
-    document.removeEventListener('pointerdown',unlock)
+    if(!replay)document.removeEventListener('pointerdown',unlock)
     if(stage.gallery){
       boot('done')
       const {gallery}=await import('./gallery')
       await gallery(state=>stage.render(state,1/60))
       return
     }
+    // CompileAsync does not upload hidden meshes or rasterize the race HUD.
+    // Exercise one frame while the Web loading cover is still opaque.
+    const warm=new Game()
+    warm.d=g.d
+    warm.preview=true
+    warm.ready(g.ride.level)
+    warm.ride.launch(1,0)
+    warm.ride.step(.1)
+    warm.setMode('run')
+    stage.render(warm,0)
   }
-  if(p.wx||!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)g.opening=0
-  const input=controls(g,stage)
+  if(!replay&&(p.wx||!g.reduced))g.opening=0
+  const input=replay?()=>{}:controls(g,stage)
   // Avoid CPU texture conversion spikes in the middle of a run.
   const others=HERO_IDS.filter(id=>id!==HERO_IDS[g.hero])
   const preload=()=>{
@@ -123,7 +151,7 @@ async function start(){
     p.canvas.addEventListener('webglcontextlost',e=>{
       e.preventDefault()
       lost=true
-      if(g.mode==='run'&&!g.panel)g.show('pause')
+      if(!replay&&g.mode==='run'&&!g.panel)g.show('pause')
       g.save()
       g.sound.set(false,false,false)
       boot('lost')
@@ -138,7 +166,7 @@ async function start(){
   p.active(active=>{
     last=-1;g.active=active
     if(!active){
-      if(g.mode==='run'&&!g.panel)g.show('pause')
+      if(!replay&&g.mode==='run'&&!g.panel)g.show('pause')
       g.save();g.sound.set(false,false,false)
     }
   })

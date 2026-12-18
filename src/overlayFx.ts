@@ -1,4 +1,4 @@
-import { unit, ease, arc, type Pickups } from './motion'
+import { unit, ease, arc, BANK_START, BANK_SPAN, type Pickups } from './motion'
 
 type Pen=CanvasRenderingContext2D
 function glint(c:Pen,x:number,y:number,r:number,fill:string){
@@ -139,20 +139,63 @@ export function powder(c:Pen,h:number,amount:number){
   c.restore()
 }
 
-export function streaks(c:Pen,h:number,clock:number,strength:number){
-  if(strength<=0)return
+// Split the fan to keep the rider clear. First arrival, last arrival and
+// counter motion all use the same clock, even when frames are skipped.
+export function bankFlight(c:Pen,top:number,h:number,age:number,payout:{coins:number,gems:number,stopped:boolean},lite:boolean,icon:(key:string,x:number,y:number,size:number)=>void){
   c.save()
-  c.strokeStyle='#ffffff';c.lineCap='round'
-  for(let i=0;i<16;i++){
-    const v=(clock*2.8+i*.618)%1
-    const direction=i%2?1:-1,x=direction*(135+92*v)
-    const dy=((i*53)%167-73)*h*.0039
-    const y=h*.46+dy*(.8+.6*v)
-    c.globalAlpha=strength*arc(v)*.65
-    c.lineWidth=1.3+2.5*v
-    c.beginPath();c.moveTo(195+x,y)
-    c.lineTo(195+x+direction*(7+29*v),y+dy*.24*v)
-    c.stroke()
+  c.lineCap='round'
+  for(let type=0;type<2;type++){
+    const amount=type?payout.gems:payout.coins
+    if(!amount)continue
+    const count=Math.min(amount,type?3:lite?5:8)
+    const endX=type?299:186,endY=top+36
+    const x0=payout.stopped?(type?245:payout.gems?70:154):(type?177:49)
+    const y0=top+(payout.stopped?h*.755-22:h-177)
+    const color=type?'#36dbe6':'#ffb522'
+    for(let i=0;i<count;i++){
+      const delay=count===1?0:BANK_SPAN*i/(count-1)
+      const u=(age-BANK_START-delay)/.395+1
+      if(u<=0||u>=1)continue
+      const f=u*u,side=type?1:-1
+      const control=type?390-17*(i%3):-36+17*(i%4)
+      const x=x0*(1-u)**2+2*u*(1-u)*control+endX*f
+      const y=y0+(endY-y0)*(.27*u+.73*f)-arc(u)*((i*23)%57)
+      const size=22+10*arc(u)-5*f
+      c.save()
+      c.globalAlpha=unit(6*u)
+      if(!lite){
+        c.strokeStyle=color+'84';c.lineWidth=3.6*arc(u)
+        c.beginPath();c.moveTo(x,y)
+        c.lineTo(x-.115*((control-x0)*(1-u)+(endX-control)*u),y+(13+32*u)*arc(u));c.stroke()
+        glint(c,x+side*11,y+8,4.8*arc(u),'#ffffff')
+      }
+      c.translate(x,y);c.rotate(side*.28*arc(u))
+      if(!type)c.scale(.45+.55*Math.abs(Math.cos(6*u+.48*i)),1)
+      icon(type?'gem':'coin',0,0,size)
+      c.restore()
+    }
+  }
+  c.restore()
+}
+
+export function streaks(c:Pen,h:number,clock:number,strength:number,lite:boolean){
+  if(strength<=.02)return
+  c.save()
+  c.lineCap='round'
+  for(let i=0;i<(lite?12:22);i++){
+    const v=(clock*2.35+i*.618)%1
+    const side=i%2?1:-1
+    const depth=.58+v*v*.54
+    const dy=((i*61)%199-48)*h*.00355
+    const x=195+side*191*depth,y=h*.385+dy*depth
+    const trail=(.07+v*.13)*strength
+    c.globalAlpha=strength*arc(v)
+    c.beginPath();c.moveTo(x,y)
+    c.lineTo(x+side*191*trail,y+dy*trail)
+    if(i%3!==2){
+      c.strokeStyle='#279cdc45';c.lineWidth=2.3+4*v;c.stroke()
+    }
+    c.strokeStyle='#ffffffeb';c.lineWidth=.7+2.6*v;c.stroke()
   }
   c.restore()
 }
